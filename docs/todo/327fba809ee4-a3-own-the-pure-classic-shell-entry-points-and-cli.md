@@ -3,7 +3,7 @@ id: 327fba809ee4
 kind: refactor
 title: A3 Own the pure Classic shell entry points and CLI
 seq: 177
-status: todo
+status: wontfix
 priority: p0
 labels:
     - superseded-plan
@@ -11,7 +11,10 @@ created: 2026-11-18T01:05:50.953516Z
 sprint: 575
 sprint_id: 65ce85f5-87c0-5863-bf55-62de86f5df36
 sprint_title: 'Layer separation: Classic <- Bash# <- Yoke import-graph delineation'
+closed: 2026-11-22T13:41:43.947134Z
 ---
+
+WONTFIX (operator rescope 2026-11-22; Sprint 575 ended): superseded. The shared-engine split is future refactoring the operator has not authorized; Sprint 677 delivered the certified-core boundary as bsh (bashsharp/cmd/bsh, zero yoke). Reopen only under a new, operator-authorized separation sprint.
 
 Sprint575 minimum-change CLI ownership slice, from the accepted runtime boundary and independent CLI source/design reviews. Foundation main is accepted72c4bd210f74. Copy Classic CLI implementation from frozen bashy27255b0d internal/cli into this module internal/cli; add cmd/bash and cmd/sh independent entry points. Repoint engine imports to this module. Preserve startup/login/profile/rc, flags/argv0/sh/POSIX parsing, prompts/readline, carrier/process groups/job control/signals, streaming/parser retries, inherited FDs, environment, umask, ownedexec frame/adoption and existing Classic assertions. No lower-to-upper imports in source or tests: no bashy, Bashsharp, coreutils or Yoke dependencies.
 

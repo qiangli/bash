@@ -3,7 +3,7 @@ id: 199ef70fd68c
 kind: refactor
 title: A4 Physically remove the owned Bashsharp engine from Classic
 seq: 178
-status: todo
+status: wontfix
 priority: p0
 labels:
     - superseded-plan
@@ -11,7 +11,10 @@ created: 2026-11-18T02:38:52.618234Z
 sprint: 575
 sprint_id: 65ce85f5-87c0-5863-bf55-62de86f5df36
 sprint_title: 'Layer separation: Classic <- Bash# <- Yoke import-graph delineation'
+closed: 2026-11-22T13:41:43.833008Z
 ---
+
+WONTFIX (operator rescope 2026-11-22; Sprint 575 ended): superseded. The shared-engine split is future refactoring the operator has not authorized; Sprint 677 delivered the certified-core boundary as bsh (bashsharp/cmd/bsh, zero yoke). Reopen only under a new, operator-authorized separation sprint.
 
 Sprint575 full physical separation, after accepted/published B0 source14417523a728 (immutable engine snapshot in Bashsharp). Implement the independently reviewed Classic strip plan in umbrella .agents/s575/classic-strip-plan.log, corrected by docs/s575-runtime-boundary.md. Foundation main has accepted A1/A2 contracts72c4bd2; A3 CLI is a separate disjoint slice and is not yours to edit. B owns its complete superset engine; remove B implementation from A without public parser/Runner plugin redesign or external upstream replacement.
 
