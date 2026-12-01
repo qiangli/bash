@@ -848,6 +848,12 @@ type BashPPCall struct {
 	// original words for legacy consumers. Walk, printing, and evaluation use
 	// ArgExprs rather than walking/evaluating both representations.
 	ArgExprs []BashPPExpr
+	// ArgComposites holds, one-for-one with Args, the typed composite literal
+	// an unspaced word argument spells (`f([]int{1,2,3})`), nil for every
+	// other argument; the slice itself is nil when no argument is one. The
+	// shell lexer keeps such a literal as a single word, so the parser lowers
+	// it here, where its positions exist, and the evaluator never reparses.
+	ArgComposites []BashPPExpr
 	// ExclusiveSliceArgs records arguments whose backing array is proven by
 	// the Go front end to have no surviving program alias at this call. The
 	// proof is deliberately per call and per argument; consumers must still

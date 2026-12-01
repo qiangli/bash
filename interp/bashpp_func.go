@@ -1905,6 +1905,16 @@ func (r *Runner) bashPPCallArgValuesWithCells(c *syntax.BashPPCall) ([]string, [
 		if cell == nil {
 			cell = r.bashPPGoSourceArgCell(word, argExpr)
 		}
+		if cell == nil && argExpr == nil && i < len(c.ArgComposites) && c.ArgComposites[i] != nil {
+			// An unspaced composite literal argument is a typed value, never
+			// the text of its source.
+			var err error
+			if cell, err = r.bashPPStructuredArgCell(word, c.ArgComposites[i]); err != nil {
+				r.errf("%s%v\n", r.bashErrPrefix(word.Pos()), err)
+				r.exit = exitStatus{code: 2}
+				r.bashPPShortFailureSeq++
+			}
+		}
 		if cell != nil {
 			copied = bashPPCopyAssignmentCell(cell)
 			// Direct channel authority is restored only from the separately checked
@@ -1915,6 +1925,9 @@ func (r *Runner) bashPPCallArgValuesWithCells(c *syntax.BashPPCall) ([]string, [
 		value := r.bashPPExprValue(word)
 		if r.bashPPGoSource && copied != nil && copied.vr.Kind == expand.String {
 			value = copied.vr.Str
+		}
+		if copied != nil && argExpr == nil && i < len(c.ArgComposites) && c.ArgComposites[i] != nil {
+			value = copied.vr.String()
 		}
 		args = append(args, value)
 		cells = append(cells, copied)

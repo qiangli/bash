@@ -41,17 +41,18 @@ func (p *Parser) bashppReadScalarTail(raw bool) ([]*Word, bool) {
 func (p *Parser) bashppScalarReturn(ce *CallExpr) *BashPPReturn {
 	txn := p.beginBashPPTxn()
 	tail, ok := p.bashppReadScalarTail(false)
-	if !ok {
+	// `return j.ID` has no tail: the operand is already in the argument list.
+	if !ok && !(len(tail) == 0 && len(ce.Args) > 1 && p.bashppScalarTailEnd()) {
 		txn.rollback(p)
 		return nil
 	}
 	words := append(append([]*Word(nil), ce.Args[1:]...), tail...)
 	value := bashppJoinWords(words)
-	expr := bashppScalarExpr(value)
+	expr := bashppScalarExprSel(value, true)
 	// Bare words/quoted values, tuples, calls and escaping function literals keep
-	// their existing result paths. This carrier owns only scalar operator trees.
+	// their existing result paths. This carrier owns scalar operator trees plus field selectors and indexed reads, which are typed reads, never source text.
 	switch expr.(type) {
-	case *BashPPBinaryExpr, *BashPPUnaryExpr, *BashPPParenExpr:
+	case *BashPPBinaryExpr, *BashPPUnaryExpr, *BashPPParenExpr, *BashPPSelectorExpr, *BashPPIndexExpr:
 	default:
 		txn.rollback(p)
 		return nil

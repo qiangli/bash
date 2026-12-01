@@ -1578,6 +1578,16 @@ func (r *Runner) bashPPShortDecl(ctx context.Context, d *syntax.BashPPShortDecl)
 		if r.bashPPShortDeclImported(ctx, d) {
 			return
 		}
+		// Nothing above resolved the callee. A call is never a word: binding
+		// the text of its source would succeed with status 0 and a value the
+		// program never computed. A callee that already failed has reported
+		// itself, so only the silent miss is diagnosed here.
+		if r.exit.code == 0 && !r.bashPPPanicking() && !r.exit.exiting && !r.exit.fatalExit {
+			r.errf("%sBASHPP-ECALL-UNDEFINED: undefined: %s\n", r.bashErrPrefix(d.Call.Pos()), bashPPCallName(d.Call))
+			r.exit = exitStatus{code: 2}
+		}
+		r.bashPPShortFailureSeq++
+		return
 	}
 	if len(d.Lhs) != 1 && len(d.Lhs) != len(d.Rhs) {
 		r.errf("assignment mismatch: %d variable(s) but %d value(s)\n",
@@ -3053,4 +3063,13 @@ func (r *Runner) bashPPUnsupported(class syntax.SiteClass, form string) bool {
 	r.errf("bash++: %s is recognized but not supported in this phase\n", form)
 	r.exit = exitStatus{code: 2}
 	return true
+}
+
+// bashPPCallName spells a call's selector chain for a diagnostic.
+func bashPPCallName(c *syntax.BashPPCall) string {
+	names := make([]string, len(c.Fun))
+	for i, lit := range c.Fun {
+		names[i] = lit.Value
+	}
+	return strings.Join(names, ".")
 }

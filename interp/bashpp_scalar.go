@@ -1191,7 +1191,7 @@ func (r *Runner) bashPPBinaryScalar(op token.Token, left, right bashPPScalar) (b
 		fallthrough
 	case token.ADD, token.SUB, token.OR, token.XOR, token.MUL, token.AND, token.AND_NOT:
 		arithmeticOp := op
-		if r.bashPPGoSource && op == token.QUO && left.value.Kind() == constant.Int && right.value.Kind() == constant.Int {
+		if op == token.QUO && left.value.Kind() == constant.Int && right.value.Kind() == constant.Int {
 			integer := resultType == ""
 			if typ, ok := r.bashPPUnderlyingType(&syntax.BashPPNamedType{Name: &syntax.Lit{Value: resultType}}).(*syntax.BashPPNamedType); ok {
 				integer = integer || bashPPIntegerType(typ.Name.Value)

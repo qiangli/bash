@@ -69,13 +69,18 @@ func bashppShortDecl(ce *CallExpr, redirs []*Redirect, goRegion bool) *BashPPSho
 
 // bashppScalarExpr translates the parser's bounded Go expression probe into
 // our own AST immediately. The interpreter must never reparse a source word.
-func bashppScalarExpr(w *Word) BashPPExpr {
+func bashppScalarExpr(w *Word) BashPPExpr { return bashppScalarExprSel(w, false) }
+
+// bashppScalarExprSel is bashppScalarExpr, optionally reading plain field
+// paths (`j.ID`) as Go selectors. Only a typed func body asks for that: at
+// the top level a dotted word is ordinary shell text.
+func bashppScalarExprSel(w *Word, sel bool) BashPPExpr {
 	text, positions, ok := bashppScalarSource(w)
 	if !ok {
 		return nil
 	}
 	expr, err := goparser.ParseExpr(text)
-	if err != nil || !bashppSupportedScalarAST(expr) {
+	if err != nil || !bashppSupportedScalarASTSel(expr, sel) {
 		return nil
 	}
 	pos := func(p gotoken.Pos) Pos { return positions[int(p)-1] }
@@ -1435,7 +1440,9 @@ func bashppSupportedScalarExpr(w *Word) bool {
 	return bashppScalarExpr(w) != nil
 }
 
-func bashppSupportedScalarAST(expr goast.Expr) bool {
+func bashppSupportedScalarAST(expr goast.Expr) bool { return bashppSupportedScalarASTSel(expr, false) }
+
+func bashppSupportedScalarASTSel(expr goast.Expr, sel bool) bool {
 	switch x := expr.(type) {
 	case *goast.BasicLit:
 		switch x.Kind {
@@ -1445,16 +1452,16 @@ func bashppSupportedScalarAST(expr goast.Expr) bool {
 	case *goast.Ident:
 		return bashppIsIdent(x.Name) || x.Name == "true" || x.Name == "false" || x.Name == "nil"
 	case *goast.ParenExpr:
-		return bashppSupportedScalarAST(x.X)
+		return bashppSupportedScalarASTSel(x.X, sel)
 	case *goast.UnaryExpr:
 		switch x.Op {
 		case gotoken.ADD, gotoken.SUB, gotoken.NOT, gotoken.XOR, gotoken.MUL:
-			return bashppSupportedScalarAST(x.X)
+			return bashppSupportedScalarASTSel(x.X, sel)
 		case gotoken.AND:
 			return bashppSupportedAddressAST(x.X)
 		}
 	case *goast.StarExpr:
-		return bashppSupportedScalarAST(x.X)
+		return bashppSupportedScalarASTSel(x.X, sel)
 	case *goast.BinaryExpr:
 		switch x.Op {
 		// The first row is spelled with characters the shell lexer keeps
@@ -1465,7 +1472,7 @@ func bashppSupportedScalarAST(expr goast.Expr) bool {
 			gotoken.LOR, gotoken.LAND, gotoken.LSS, gotoken.LEQ,
 			gotoken.GTR, gotoken.GEQ, gotoken.OR, gotoken.AND,
 			gotoken.AND_NOT, gotoken.SHL, gotoken.SHR:
-			return bashppSupportedScalarAST(x.X) && bashppSupportedScalarAST(x.Y)
+			return bashppSupportedScalarASTSel(x.X, sel) && bashppSupportedScalarASTSel(x.Y, sel)
 		}
 	case *goast.CallExpr:
 		if x.Ellipsis.IsValid() {
@@ -1479,25 +1486,29 @@ func bashppSupportedScalarAST(expr goast.Expr) bool {
 			return len(x.Args) == 1 && bashppSupportedTypeAST(x.Args[0])
 		}
 		if bashppScalarConversionType(id.Name) || id.Name == "len" || id.Name == "cap" {
-			return len(x.Args) == 1 && bashppSupportedScalarAST(x.Args[0])
+			return len(x.Args) == 1 && bashppSupportedScalarASTSel(x.Args[0], sel)
 		}
 		for _, arg := range x.Args {
-			if !bashppSupportedScalarAST(arg) {
+			if !bashppSupportedScalarASTSel(arg, sel) {
 				return false
 			}
 		}
 		return true
 	case *goast.IndexExpr:
-		return bashppSupportedIndexableAST(x.X) && bashppSupportedScalarAST(x.Index)
+		return bashppSupportedIndexableAST(x.X) && bashppSupportedScalarASTSel(x.Index, sel)
 	case *goast.SliceExpr:
 		return bashppSupportedIndexableAST(x.X) &&
-			(x.Low == nil || bashppSupportedScalarAST(x.Low)) &&
-			(x.High == nil || bashppSupportedScalarAST(x.High)) &&
-			(x.Max == nil || bashppSupportedScalarAST(x.Max))
+			(x.Low == nil || bashppSupportedScalarASTSel(x.Low, sel)) &&
+			(x.High == nil || bashppSupportedScalarASTSel(x.High, sel)) &&
+			(x.Max == nil || bashppSupportedScalarASTSel(x.Max, sel))
 	case *goast.SelectorExpr:
-		return bashppContainsDeref(x.X) && bashppSupportedScalarAST(x.X) && bashppIsIdent(x.Sel.Name)
+		if sel && bashppIsIdent(x.Sel.Name) && bashppSupportedPathAST(x) {
+			// Inside a typed func body a field path is a Go read, not text.
+			return true
+		}
+		return bashppContainsDeref(x.X) && bashppSupportedScalarASTSel(x.X, sel) && bashppIsIdent(x.Sel.Name)
 	case *goast.TypeAssertExpr:
-		return bashppSupportedScalarAST(x.X) && x.Type != nil && bashppSupportedTypeAST(x.Type)
+		return bashppSupportedScalarASTSel(x.X, sel) && x.Type != nil && bashppSupportedTypeAST(x.Type)
 	}
 	return false
 }
@@ -1883,6 +1894,14 @@ func (p *Parser) bashppParenForm(ce *CallExpr) Command {
 	call := &BashPPCall{
 		Fun: bashppSelectorLits(name), TypeArgs: typeArgs, Args: args, ArgNames: argNames, Ellipsis: ellipsis,
 		Lparen: lparen, Rparen: rparen,
+	}
+	for i, arg := range args {
+		if expr := bashppCompositeExpr(arg); expr != nil {
+			if call.ArgComposites == nil {
+				call.ArgComposites = make([]BashPPExpr, len(args))
+			}
+			call.ArgComposites[i] = expr
+		}
 	}
 	if len(argTypes) > 0 {
 		call.ArgType = argTypes[0]
