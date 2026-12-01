@@ -159,6 +159,10 @@ func TestSharpMixedCheckControls(t *testing.T) {
 		"func inc(x int) int { return x + 1 }\nr := inc(\"42\")",
 		"func inc(x int) int { return x + 1 }\nr := inc(\"$input\")",
 		"func readLater() int { return later + 1 }\nvar later int = 2",
+		`func load() { eval "supplied=5"; }
+load()
+func g() int { return supplied + 1 }
+r := g()`,
 		"source vars.sh\nfunc fromSource() int { return supplied + 1 }",
 		"input=1\nfunc readInput() int { return input + 1 }",
 		"func local(x int) int { y := x + 2; return y + 1 }",

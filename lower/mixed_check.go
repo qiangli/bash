@@ -15,7 +15,17 @@ func checkMixedScalars(file *syntax.File) ErrorList {
 	c := newProfileChecker(file.Name)
 	c.collectFile(file)
 	c.collectVolatile(file)
-	c.checkMixedScope(file, false)
+	// A shell command inside a function can set names visible to its caller
+	// and to sibling functions. Only unknown-name diagnostics need this
+	// file-wide uncertainty; typed declarations and calls remain checkable.
+	dynamic := false
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if call, ok := n.(*syntax.CallExpr); ok && !dynamic {
+			dynamic = mixedShellBindings(call.Args, func(string) {})
+		}
+		return !dynamic
+	})
+	c.checkMixedScope(file, dynamic)
 	return c.out
 }
 
@@ -77,9 +87,7 @@ func (c *profileChecker) checkMixedScope(root syntax.Node, dynamic bool) {
 				c.mixedArithmeticBinding(x.X)
 			}
 		case *syntax.CallExpr:
-			if c.mixedShellBindings(x.Args) {
-				dynamic = true
-			}
+			mixedShellBindings(x.Args, func(name string) { c.declare(name, nil) })
 		}
 		return true
 	})
@@ -115,7 +123,7 @@ func (c *profileChecker) mixedArithmeticBinding(e syntax.ArithmExpr) {
 }
 
 // Return true when a command may introduce names outside its literal operands.
-func (c *profileChecker) mixedShellBindings(args []*syntax.Word) bool {
+func mixedShellBindings(args []*syntax.Word, bind func(string)) bool {
 	for len(args) > 0 {
 		cmd := args[0].Lit()
 		if cmd == "" {
@@ -135,12 +143,12 @@ func (c *profileChecker) mixedShellBindings(args []*syntax.Word) bool {
 		case ".", "source", "eval":
 			return true
 		case "read":
-			c.declare("REPLY", nil)
+			bind("REPLY")
 		case "readarray", "mapfile":
-			c.declare("MAPFILE", nil)
+			bind("MAPFILE")
 		case "getopts":
-			c.declare("OPTARG", nil)
-			c.declare("OPTIND", nil)
+			bind("OPTARG")
+			bind("OPTIND")
 		case "printf":
 			if len(args) == 0 || args[0].Lit() != "-v" {
 				return false
@@ -150,7 +158,7 @@ func (c *profileChecker) mixedShellBindings(args []*syntax.Word) bool {
 		}
 		for _, arg := range args {
 			if name := arg.Lit(); syntax.BashPPValidIdent(name) {
-				c.declare(name, nil)
+				bind(name)
 			} else if name == "" {
 				return true
 			}
