@@ -536,7 +536,10 @@ func bashppTypedVarDecl(ce *CallExpr, redirs []*Redirect) *BashPPDecl {
 		if len(ce.Args) > 5 {
 			value = bashppJoinWords(ce.Args[4:])
 		}
-		if eq == nil || eq.Value != "=" || !bashppSupportedValue(value) {
+		// `var n int = 7 / 2`: an operator tree spans several words and is no
+		// single supported value, but it is a typed initializer all the same.
+		if eq == nil || eq.Value != "=" || !(bashppSupportedValue(value) ||
+			len(ce.Args) > 5 && bashppScalarExpr(value) != nil) {
 			return nil
 		}
 		init = []*Word{value}

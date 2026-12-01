@@ -4123,6 +4123,10 @@ loop:
 				return
 			}
 		}
+		if p.lang.in(LangBashPP) && p.tok == or && bashppCompositeTxn == nil && len(s.Redirs) == 0 &&
+			p.bashppFuncUnionTail(ce) {
+			continue
+		}
 		switch p.tok {
 		case _EOF, _Newl, semicolon, and, or, andAnd, orOr, orAnd, andPipe, andBang,
 			dblSemicolon, semiAnd, dblSemiAnd, semiOr:

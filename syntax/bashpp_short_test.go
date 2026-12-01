@@ -551,9 +551,18 @@ func TestBashPPShortPorousShapesStayShell(t *testing.T) {
 }
 
 func TestBashPPClassRArgumentsRemainUnevaluated(t *testing.T) {
-	f, err := NewParser(Variant(LangBashPP)).Parse(strings.NewReader(`f("$x", $(side_effect), plain)`), "")
+	f, err := NewParser(Variant(LangBashPP)).Parse(strings.NewReader(`f("$x", <(side_effect), plain)`), "")
 	if err == nil {
 		t.Fatal("unsupported argument forms must roll back, not be evaluated or claimed")
+	}
+	// Sprint 763 S3: a command substitution is a call argument. The parser
+	// keeps it as the unevaluated node; it runs once when the call does.
+	f, err = NewParser(Variant(LangBashPP)).Parse(strings.NewReader(`f("$x", $(side_effect), plain)`), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.Stmts[0].Cmd.(*BashPPCall).Args[1].Parts[0].(*CmdSubst); !ok {
+		t.Fatalf("command substitution argument was flattened to %T", f.Stmts[0].Cmd.(*BashPPCall).Args[1].Parts[0])
 	}
 	f, err = NewParser(Variant(LangBashPP)).Parse(strings.NewReader(`f("literal", plain)`), "")
 	if err != nil {

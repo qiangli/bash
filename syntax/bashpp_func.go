@@ -137,6 +137,46 @@ func bashppFuncTypeParams(words []*Word) (*Lit, []*BashPPTypeParam, bool) {
 	return name, params, ok
 }
 
+// bashppFuncUnionTail reads the rest of a type-parameter list whose constraint
+// is a union, `func Max[T int | float64](…)`. The shell lexer owns `|`, so the
+// command would otherwise end as a pipeline inside the open bracket. Each `|`
+// joins the list as a word and collection resumes; the claim holds only when
+// the bracket then closes against the signature's `(` and the whole list is a
+// type-parameter list. Any other shape is rewound in full, leaving the pipe
+// to the shell.
+func (p *Parser) bashppFuncUnionTail(ce *CallExpr) bool {
+	if ce == nil || len(ce.Assigns) != 0 || len(ce.Args) < 3 || bashppLitValue(ce.Args[0]) != "func" {
+		return false
+	}
+	open := 0
+	for _, w := range ce.Args[1:] {
+		text := bashppWordText(w)
+		open += strings.Count(text, "[") - strings.Count(text, "]")
+	}
+	if open != 1 || !strings.Contains(bashppWordText(ce.Args[1]), "[") {
+		return false
+	}
+	txn := p.beginBashPPTxn()
+	argc := len(ce.Args)
+	for p.tok == or {
+		ce.Args = append(ce.Args, p.wordOne(&Lit{ValuePos: p.pos, ValueEnd: posAddCol(p.pos, 1), Value: "|"}))
+		p.next()
+		for p.tok == _LitWord {
+			ce.Args = append(ce.Args, p.wordOne(p.lit(p.pos, p.val)))
+			p.next()
+		}
+	}
+	if p.tok == leftParen && p.err == nil {
+		if name, _, ok := bashppFuncTypeParams(ce.Args[1:]); ok && name != nil {
+			txn.commit(p)
+			return true
+		}
+	}
+	txn.rollback(p)
+	ce.Args = ce.Args[:argc]
+	return false
+}
+
 // bashppMethodForm parses `func (r T) M(...)` and `func (r *T) M(...)`.
 // The receiver opening is spaced from func, so it cannot collide with the
 // classic shell definition `func() { ... }`.

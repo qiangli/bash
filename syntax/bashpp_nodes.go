@@ -1398,6 +1398,11 @@ type BashPPReturn struct {
 	// Call retains the positioned AST for a single returned call. Results keeps
 	// its complete legacy Word spelling for consumers that still read values.
 	Call *BashPPCall
+	// ResultCalls is set for a result list whose final value is a call,
+	// `return 0, errors.New("boom")`. It parallels Results: the entry is the
+	// positioned call for that result and nil for a plain value, whose word
+	// in Results is read as before. Call stays nil for this shape.
+	ResultCalls []*BashPPCall
 	// Expr is a single positioned scalar result claimed in a committed typed
 	// body. Results retains its complete legacy word; Call/FuncLit are separate
 	// alternatives and do not also populate Expr.

@@ -1609,13 +1609,23 @@ func TestCheckProfileMalformedOperandsAreUndecided(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const origin = "operands.bpp"
-			// Sprint 198 reserves var continuations: these unsupported var
-			// forms diagnose instead of falling back to shell commands. Use
-			// the explicit := expression route to reach the profile evaluator.
+			// Sprint 763 S3: a var initializer may be an operator expression
+			// (`var n int = 7 / 2`), so these forms parse and reach the same
+			// profile evaluator as the := route. Before that they were a
+			// parse-time "invalid var statement" (Sprint 198). A malformed
+			// operand pair stays undecided here and is refused, with status 2,
+			// when the declaration is evaluated.
 			if tc.rejectedVar != "" {
-				_, err := syntax.NewParser(syntax.Variant(syntax.LangBashPP)).Parse(strings.NewReader(tc.rejectedVar), origin)
-				qt.Assert(t, qt.IsNotNil(err))
-				qt.Assert(t, qt.Equals(err.Error(), "operands.bpp:1:15: invalid var statement; use command var to invoke a shell command"))
+				varFile, err := syntax.NewParser(syntax.Variant(syntax.LangBashPP)).Parse(strings.NewReader(tc.rejectedVar), origin)
+				qt.Assert(t, qt.IsNil(err))
+				var varPanicked any
+				var varDiagnostics lower.ErrorList
+				func() {
+					defer func() { varPanicked = recover() }()
+					varDiagnostics = lower.CheckProfile(varFile, origin)
+				}()
+				qt.Assert(t, qt.IsNil(varPanicked))
+				qt.Assert(t, qt.IsNil(varDiagnostics))
 			}
 			file := parseProfile(t, tc.source, origin)
 			binaryExpressions := 0

@@ -246,8 +246,18 @@ func (p *Parser) bashppRange(stmt *Stmt) bool {
 		return false
 	}
 	operandWords := []*Word{firstOperand}
-	for p.tok == _LitWord && p.val != "{" && p.val != "{}" {
-		operandWords = append(operandWords, p.getWord())
+	// A composite literal operand written with spaces, `[]string{"a", "b"}`,
+	// arrives as several words, some of them quoted; it owns every word up to
+	// its closing brace. One that never closes rewinds with the clause.
+	depth := bashppBraceDepth(firstOperand)
+	for depth > 0 || p.tok == _LitWord && p.val != "{" && p.val != "{}" {
+		word := p.getWord()
+		if word == nil {
+			txn.rollback(p)
+			return false
+		}
+		depth += bashppBraceDepth(word)
+		operandWords = append(operandWords, word)
 	}
 	ch := bashppJoinWords(operandWords)
 	rng.Chan = ch
@@ -257,6 +267,10 @@ func (p *Parser) bashppRange(stmt *Stmt) bool {
 		rng.Call = call
 		rng.Chan = &Word{Parts: []WordPart{&Lit{ValuePos: ch.Pos(), ValueEnd: posAddCol(call.Rparen, 1), Value: bashppWordText(ch) + "()"}}}
 	} else if expr := bashppIndexExpr(ch); expr != nil {
+		rng.Expr = expr
+	} else if expr := bashppCompositeExpr(ch); expr != nil {
+		// `range []int{1, 2, 3}`: a composite literal is a range value in its
+		// own right; the lexer split a spaced one at its blanks.
 		rng.Expr = expr
 	} else if expr := bashppScalarExpr(ch); expr != nil {
 		rng.Expr = expr

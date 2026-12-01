@@ -188,11 +188,20 @@ func (r *Runner) bashPPBindReturn(s *syntax.BashPPReturn) *syntax.BashPPReturn {
 	}
 	expr := r.bashPPBindExprs(s.Expr)
 	call := r.bashPPBindCallNode(s.Call)
-	if expr == s.Expr && call == s.Call {
+	calls, changed := s.ResultCalls, false
+	for i, c := range s.ResultCalls {
+		if bound := r.bashPPBindCallNode(c); bound != c {
+			if !changed {
+				calls, changed = append([]*syntax.BashPPCall(nil), s.ResultCalls...), true
+			}
+			calls[i] = bound
+		}
+	}
+	if expr == s.Expr && call == s.Call && !changed {
 		return s
 	}
 	cp := *s
-	cp.Expr, cp.Call = expr, call
+	cp.Expr, cp.Call, cp.ResultCalls = expr, call, calls
 	return &cp
 }
 
