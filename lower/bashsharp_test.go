@@ -153,3 +153,19 @@ func TestBashSharpPublicCorpus(t *testing.T) {
 		t.Fatalf("unexpected corpus %d total, %d rejects", total, rejected)
 	}
 }
+
+func TestSharpMixedCheckControls(t *testing.T) {
+	for _, source := range []string{
+		"func inc(x int) int { return x + 1 }\nr := inc(\"42\")",
+		"func inc(x int) int { return x + 1 }\nr := inc(\"$input\")",
+		"func readLater() int { return later + 1 }\nvar later int = 2",
+		"source vars.sh\nfunc fromSource() int { return supplied + 1 }",
+		"input=1\nfunc readInput() int { return input + 1 }",
+		"func local(x int) int { y := x + 2; return y + 1 }",
+		"echo \"$(unknown_command)\" | cat",
+	} {
+		if err := CheckBashSharp(parseSharp(t, source)); err != nil {
+			t.Errorf("%s: %v", source, err)
+		}
+	}
+}

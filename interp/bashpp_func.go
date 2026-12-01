@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/qiangli/bash/expand"
+	"github.com/qiangli/bash/internal/bashppvalue"
 	"github.com/qiangli/bash/polyglot"
 	"github.com/qiangli/bash/syntax"
 )
@@ -3663,56 +3664,11 @@ func (r *Runner) bashPPValueFits(declared, value string) bool {
 		}
 		declared = typ.underlying
 	}
-	switch declared {
-	case "int":
-		_, err := strconv.ParseInt(value, 10, strconv.IntSize)
-		return err == nil
-	case "int8":
-		_, err := strconv.ParseInt(value, 10, 8)
-		return err == nil
-	case "int16":
-		_, err := strconv.ParseInt(value, 10, 16)
-		return err == nil
-	case "int32", "rune":
-		_, err := strconv.ParseInt(value, 10, 32)
-		return err == nil
-	case "int64":
-		_, err := strconv.ParseInt(value, 10, 64)
-		return err == nil
-	case "uint", "uintptr":
-		_, err := strconv.ParseUint(value, 10, strconv.IntSize)
-		return err == nil
-	case "uint8", "byte":
-		_, err := strconv.ParseUint(value, 10, 8)
-		return err == nil
-	case "uint16":
-		_, err := strconv.ParseUint(value, 10, 16)
-		return err == nil
-	case "uint32":
-		_, err := strconv.ParseUint(value, 10, 32)
-		return err == nil
-	case "uint64":
-		_, err := strconv.ParseUint(value, 10, 64)
-		return err == nil
-	case "float32":
-		_, err := strconv.ParseFloat(value, 32)
-		return err == nil
-	case "float64":
-		_, err := strconv.ParseFloat(value, 64)
-		return err == nil
-	case "complex64":
-		_, err := strconv.ParseComplex(value, 64)
-		return err == nil
-	case "complex128":
-		_, err := strconv.ParseComplex(value, 128)
-		return err == nil
-	case "bool":
-		return value == "true" || value == "false"
-	case "func":
+	if declared == "func" {
 		_, ok := r.bashPPClosure(value)
 		return ok
 	}
-	return true
+	return bashppvalue.FitsScalar(declared, value)
 }
 
 // bashppResultNames lists one entry per result slot: the name for a named

@@ -176,7 +176,7 @@ func Compile(file *syntax.File, options Options) (*Result, error) {
 		return nil, err
 	}
 	if !file.GoSource {
-		if err := CheckBashSharp(file); err != nil {
+		if err := checkSharpObligations(file); err != nil {
 			return nil, err
 		}
 	}

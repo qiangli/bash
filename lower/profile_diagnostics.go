@@ -87,6 +87,10 @@ func CheckProfile(file *syntax.File, origin string) ErrorList {
 // CheckProfileWithFacts is CheckProfile with session declarations supplied
 // explicitly. See ProfileFacts.
 func CheckProfileWithFacts(file *syntax.File, origin string, facts *ProfileFacts) ErrorList {
+	return checkProfile(file, origin, facts, false)
+}
+
+func checkProfile(file *syntax.File, origin string, facts *ProfileFacts, mixed bool) ErrorList {
 	// Ordinary Go is checked by go/types during ingestion and after emission.
 	// Bash++ profile restrictions (including receiver registries) do not apply.
 	if file == nil || file.GoSource {
@@ -99,6 +103,9 @@ func CheckProfileWithFacts(file *syntax.File, origin string, facts *ProfileFacts
 		methodDecls: map[string]map[string]*syntax.BashPPFuncDecl{},
 		funcs:       map[string]*syntax.BashPPFuncDecl{},
 		volatile:    map[string]bool{},
+	}
+	if mixed {
+		c.mixed = mixedGlobalNames(file)
 	}
 	c.collectFacts(facts)
 	c.collectFile(file)
@@ -135,6 +142,7 @@ type profileScalar struct {
 }
 
 type profileChecker struct {
+	mixed       *mixedNames // non-nil for mixed script checking
 	origin      string
 	types       map[string]*profileType
 	methods     map[string][]ProfileMethod
@@ -424,6 +432,9 @@ func (c *profileChecker) cmd(cmd syntax.Command) {
 	case *syntax.BashPPUpdate:
 		c.expr(x.Value)
 	case *syntax.BashPPReturn:
+		if c.mixed != nil {
+			c.checkReturnNames(x.Expr)
+		}
 		c.expr(x.Expr)
 		if x.Call != nil {
 			c.call(x.Call)
@@ -1215,6 +1226,12 @@ func (c *profileChecker) structTypeName(t syntax.BashPPTypeExpr) (string, bool) 
 func (c *profileChecker) call(x *syntax.BashPPCall) {
 	if x == nil || c.done() {
 		return
+	}
+	if c.mixed != nil {
+		c.checkLiteralArguments(x)
+		if c.done() {
+			return
+		}
 	}
 	if c.checkLengthBuiltin(x) {
 		return

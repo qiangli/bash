@@ -41,6 +41,7 @@ func sharpParameters(f *syntax.BashPPFuncDecl) ([]sharpParameter, error) {
 // unchanged native function with temporary values indexed by ParameterOrder.
 // Defaults are appended after every supplied argument in parameter order.
 type sharpCallPlan struct {
+	Parameters     []sharpParameter
 	Words          []*syntax.Word
 	ParameterOrder []int
 }
@@ -73,7 +74,7 @@ func planSharpCall(call *syntax.BashPPCall, function *syntax.BashPPFuncDecl) (*s
 			return nil, sharpError(name, "BASHPP-EKWARG-UNKNOWN", fmt.Sprintf("%s has no parameter named %q", function.Name.Value, name.Value))
 		}
 	}
-	plan := &sharpCallPlan{Words: append([]*syntax.Word(nil), call.Args...), ParameterOrder: make([]int, len(params))}
+	plan := &sharpCallPlan{Parameters: params, Words: append([]*syntax.Word(nil), call.Args...), ParameterOrder: make([]int, len(params))}
 	for i := range plan.ParameterOrder {
 		plan.ParameterOrder[i] = -1
 	}
@@ -137,6 +138,16 @@ func (e *emitter) enumDecl(decl *syntax.BashPPDecl) (string, error) {
 // independent of Compile dispatch so mixed shell statements do not disable
 // checking. Deep readonly mutation is intentionally a runtime obligation.
 func CheckBashSharp(file *syntax.File) error {
+	if err := checkSharpObligations(file); err != nil {
+		return err
+	}
+	if diagnostics := checkProfile(file, file.Name, nil, true); len(diagnostics) != 0 {
+		return diagnostics
+	}
+	return nil
+}
+
+func checkSharpObligations(file *syntax.File) error {
 	if file == nil {
 		return ErrorList{{Code: CodeExpr, Msg: "nil syntax file"}}
 	}
