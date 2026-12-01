@@ -1046,9 +1046,30 @@ func (r *Runner) bashPPTypeOfArg(w *syntax.Word) syntax.BashPPTypeExpr {
 		return &syntax.BashPPNamedType{Name: &syntax.Lit{ValuePos: w.Pos(), ValueEnd: w.End(), Value: "int"}}
 	case r.bashPPValueFits("bool", value):
 		return &syntax.BashPPNamedType{Name: &syntax.Lit{ValuePos: w.Pos(), ValueEnd: w.End(), Value: "bool"}}
+	case bashPPUntypedFloatLiteral(w, value):
+		return &syntax.BashPPNamedType{Name: &syntax.Lit{ValuePos: w.Pos(), ValueEnd: w.End(), Value: "float64"}}
 	default:
 		return &syntax.BashPPNamedType{Name: &syntax.Lit{ValuePos: w.Pos(), ValueEnd: w.End(), Value: "string"}}
 	}
+}
+
+// bashPPUntypedFloatLiteral reports whether an argument is a bare
+// floating-point constant such as `2.5`, whose default type is float64. Only an
+// unquoted literal qualifies: quoted text that happens to read as a number
+// stays a string.
+func bashPPUntypedFloatLiteral(w *syntax.Word, value string) bool {
+	if w == nil || len(w.Parts) != 1 {
+		return false
+	}
+	lit, ok := w.Parts[0].(*syntax.Lit)
+	if !ok || lit.Value != value || !strings.ContainsAny(value, ".eEpP") {
+		return false
+	}
+	if first := strings.TrimPrefix(value, "-"); first == "" || first[0] != '.' && (first[0] < '0' || first[0] > '9') {
+		return false
+	}
+	_, err := strconv.ParseFloat(value, 64)
+	return err == nil
 }
 
 func (r *Runner) bashPPInferTypeFromParam(param, actual syntax.BashPPTypeExpr, bindings map[string]syntax.BashPPTypeExpr) bool {
@@ -3013,34 +3034,42 @@ func (r *Runner) bashPPReturnStmt(ctx context.Context, ret *syntax.BashPPReturn)
 
 // bashPPReturnTuple returns a result list holding a call, such as
 // `return 0, errors.New("boom")`. It has Go's own meaning, `t := f(x)`
-// followed by `return 0, t`: each call is bound once, left to right, through
-// the short-declaration evaluator, which is the one place that dispatches
-// declared, imported, predeclared and conversion calls alike; the list is then
-// read as plain values. A refused call leaves the return unsettled with the
+// followed by `return 0, t`, with the operands taken in source order: each
+// plain value is read once, where it stands, so an operand written before a
+// call has its effects before the call runs and whether or not the call
+// succeeds. Each call is bound once through the short-declaration evaluator,
+// which is the one place that dispatches declared, imported, predeclared and
+// conversion calls alike. A refused call leaves the return unsettled with the
 // failure already reported, so no value of the list is bound.
 func (r *Runner) bashPPReturnTuple(ctx context.Context, ret *syntax.BashPPReturn) {
-	results := append([]*syntax.Word(nil), ret.Results...)
-	for i, call := range ret.ResultCalls {
-		if call == nil || i >= len(results) {
-			continue
-		}
-		// The binding lives in the frame this return is about to unwind. The
-		// name is reserved by its bashpp_ prefix and trailing underscore.
-		name := &syntax.Lit{ValuePos: call.Pos(), ValueEnd: call.Pos(), Value: fmt.Sprintf("bashpp_result_%d_", i)}
-		failureMark := r.bashPPShortFailureSeq
-		r.bashPPShortDecl(ctx, &syntax.BashPPShortDecl{
-			Lhs: []*syntax.Lit{name}, Rhs: []*syntax.Word{results[i]},
-			Class: syntax.ClassR, OpPos: call.Pos(), GoRegion: true, Call: call,
-		})
-		if r.bashPPShortFailureSeq != failureMark || r.exit.code != 0 || r.exit.exiting || r.exit.fatalExit || r.exit.err != nil || r.bashPPPanicking() {
-			if r.bashPPShortFailureSeq == failureMark {
-				r.bashPPShortFailureSeq++
+	vals := make([]string, len(ret.Results))
+	cells := make([]*bashPPCell, len(ret.Results))
+	for i, w := range ret.Results {
+		if i < len(ret.ResultCalls) && ret.ResultCalls[i] != nil {
+			call := ret.ResultCalls[i]
+			// The binding lives in the frame this return is about to unwind. The
+			// name is reserved by its bashpp_ prefix and trailing underscore.
+			name := &syntax.Lit{ValuePos: call.Pos(), ValueEnd: call.Pos(), Value: fmt.Sprintf("bashpp_result_%d_", i)}
+			failureMark := r.bashPPShortFailureSeq
+			r.bashPPShortDecl(ctx, &syntax.BashPPShortDecl{
+				Lhs: []*syntax.Lit{name}, Rhs: []*syntax.Word{w},
+				Class: syntax.ClassR, OpPos: call.Pos(), GoRegion: true, Call: call,
+			})
+			if r.bashPPShortFailureSeq != failureMark || r.exit.code != 0 || r.exit.exiting || r.exit.fatalExit || r.exit.err != nil || r.bashPPPanicking() {
+				if r.bashPPShortFailureSeq == failureMark {
+					r.bashPPShortFailureSeq++
+				}
+				return
 			}
-			return
+			w = &syntax.Word{Parts: []syntax.WordPart{name}}
 		}
-		results[i] = &syntax.Word{Parts: []syntax.WordPart{name}}
+		vals[i] = r.bashPPExprValue(w)
+		if source := r.bashPPCellForWord(w); source != nil {
+			cells[i] = bashPPCopyAssignmentCell(source)
+		}
 	}
-	r.bashPPReturnWords(&syntax.BashPPReturn{Kw: ret.Kw, Results: results})
+	r.bashPPReturn = bashPPReturnState{active: true, values: vals, cells: cells}
+	r.exit.returning = true
 }
 
 // The helpers below are the arms of [Runner.bashPPReturnStmt]. Each has a host
