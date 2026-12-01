@@ -74,12 +74,38 @@ func (p *Parser) bashppLeadingScalarOperand(ce *CallExpr) *BashPPShortDecl {
 	}
 	args := append(append([]*Word(nil), ce.Args...), tail...)
 	decl := bashppShortDecl(&CallExpr{Args: args}, nil, true)
+	if decl == nil {
+		decl = bashppShortConversionDecl(ce.Args, tail)
+	}
 	if decl == nil || decl.Expr == nil {
 		txn.rollback(p)
 		return nil
 	}
 	txn.commit(p)
 	return decl
+}
+
+// bashppShortConversionDecl claims `x := int(7) / 2`: one name bound to an
+// operator tree whose first operand is a conversion. The start-site table
+// files a right-hand side that opens with `name(` under Class R (bash rejects
+// the parenthesis), so [bashppShortDecl], which admits Class E shapes only,
+// declines it. A lone call or conversion is not claimed here; it keeps the
+// call path in [Parser.bashppParenForm].
+func bashppShortConversionDecl(head, tail []*Word) *BashPPShortDecl {
+	if len(head) != 3 || len(tail) == 0 {
+		return nil
+	}
+	op := bashppBareLit(head[1])
+	fun := bashppBareLit(head[2])
+	lhs, ok := bashppShortLHS(head[:1])
+	if !ok || op == nil || op.Value != ":=" || fun == nil || !bashppScalarConversionType(fun.Value) {
+		return nil
+	}
+	expr, ok := bashppScalarExpr(bashppJoinWords(append([]*Word{head[2]}, tail...))).(*BashPPBinaryExpr)
+	if !ok {
+		return nil
+	}
+	return &BashPPShortDecl{Lhs: lhs, Class: ClassR, OpPos: op.Pos(), GoRegion: true, Expr: expr}
 }
 
 // bashppRawStringWord reads a Go raw literal without entering command-substitution

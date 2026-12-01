@@ -428,6 +428,11 @@ func (c *profileChecker) cmd(cmd syntax.Command) {
 		if x.Call != nil {
 			c.call(x.Call)
 		}
+		for _, call := range x.ResultCalls {
+			if call != nil {
+				c.call(call)
+			}
+		}
 	case *syntax.BashPPDefer:
 		if x.Call != nil {
 			c.call(x.Call)
@@ -1930,6 +1935,12 @@ func (c *profileChecker) evalBinary(x *syntax.BashPPBinaryExpr) (profileScalar, 
 			if !profileNumericKind(l.Kind()) {
 				return profileScalar{}, false
 			}
+		}
+		if op == token.QUO && l.Kind() == constant.Int && r.Kind() == constant.Int &&
+			(typ == "" || profileIntegerType(typ)) {
+			// Integer operands divide as integers, as in Go: `7 / 2` is 3,
+			// not the rational 7/2 that would then fail an int declaration.
+			op = token.QUO_ASSIGN
 		}
 		return profileScalar{value: constant.BinaryOp(l, op, r), typ: typ}, true
 	}

@@ -1732,7 +1732,22 @@ func (p *Parser) bashppParenForm(ce *CallExpr) Command {
 	assignCall := false
 	var assignTarget *Word
 	var returnKw *Lit
-	if len(ce.Args) >= 3 {
+	var returnLead []*Word
+	if len(ce.Args) >= 3 && p.bashppFuncDepth > 0 && bashppLitValue(ce.Args[0]) == "return" {
+		// `return 0, errors.New("boom")`: the values ahead of a final call.
+		// Each must carry its tuple comma; any other placement is not a
+		// result list and stays with the shell.
+		last := len(ce.Args) - 1
+		for _, w := range ce.Args[1:last] {
+			clean, comma := bashppTrimComma(w)
+			if !comma || len(clean.Parts) == 0 {
+				return nil
+			}
+			returnLead = append(returnLead, clean)
+		}
+		returnKw = bashppBareLit(ce.Args[0])
+		name = bashppWordLit(ce.Args[last])
+	} else if len(ce.Args) >= 3 {
 		op := len(ce.Args) - 2
 		opLit, funLit := bashppBareLit(ce.Args[op]), bashppWordLit(ce.Args[op+1])
 		var ok bool
@@ -1921,6 +1936,12 @@ func (p *Parser) bashppParenForm(ce *CallExpr) Command {
 		}
 		text.WriteByte(')')
 		value := &Word{Parts: []WordPart{&Lit{ValuePos: name.Pos(), ValueEnd: call.End(), Value: text.String()}}}
+		if returnKw != nil && len(returnLead) > 0 {
+			results := append(returnLead, value)
+			calls := make([]*BashPPCall, len(results))
+			calls[len(calls)-1] = call
+			return &BashPPReturn{Kw: returnKw, Results: results, ResultCalls: calls}
+		}
 		if returnKw != nil {
 			return &BashPPReturn{Kw: returnKw, Results: []*Word{value}, Call: call}
 		}
@@ -2049,7 +2070,7 @@ func (p *Parser) bashppCallArgs() ([]*Word, []*Lit, Pos, bool) {
 	var names []*Lit
 	named := false
 	for {
-		w := p.getWord()
+		w := p.bashppCallArgWord()
 		if w == nil {
 			return nil, nil, Pos{}, false
 		}
@@ -2061,7 +2082,7 @@ func (p *Parser) bashppCallArgs() ([]*Word, []*Lit, Pos, bool) {
 				return nil, nil, Pos{}, false
 			}
 			name = &Lit{ValuePos: lit.Pos(), ValueEnd: posAddCol(lit.End(), -1), Value: value}
-			clean = p.getWord()
+			clean = p.bashppCallArgWord()
 			if clean == nil {
 				return nil, nil, Pos{}, false
 			}
@@ -2073,7 +2094,7 @@ func (p *Parser) bashppCallArgs() ([]*Word, []*Lit, Pos, bool) {
 			return nil, nil, Pos{}, false
 		}
 		clean, ellipsis := bashppTrimEllipsis(clean)
-		if !bashppCallArg(clean) {
+		if !bashppCallArg(clean) && !bashppArgWordSubst(clean) {
 			return nil, nil, Pos{}, false
 		}
 		if name != nil && ellipsis.IsValid() {
@@ -2094,6 +2115,39 @@ func (p *Parser) bashppCallArgs() ([]*Word, []*Lit, Pos, bool) {
 			return nil, nil, Pos{}, false
 		}
 	}
+}
+
+// bashppCallArgWord reads one call argument word. The shell lexer splits a
+// composite literal written with spaces — `[]int{1, 2, 3}` — at each blank, so
+// a word that opens a brace it does not close takes the following words until
+// the braces balance and is rejoined with its source gaps. A literal that
+// never closes returns nil, which rewinds the call to the shell diagnostic.
+func (p *Parser) bashppCallArgWord() *Word {
+	w := p.getWord()
+	if w == nil || bashppBraceDepth(w) <= 0 {
+		return w
+	}
+	words := []*Word{w}
+	for depth := bashppBraceDepth(w); depth > 0; {
+		next := p.getWord()
+		if next == nil {
+			return nil
+		}
+		words = append(words, next)
+		depth += bashppBraceDepth(next)
+	}
+	return bashppJoinWords(words)
+}
+
+// bashppBraceDepth counts the braces a word's bare literal text leaves open.
+func bashppBraceDepth(w *Word) int {
+	depth := 0
+	for _, part := range w.Parts {
+		if lit, ok := part.(*Lit); ok {
+			depth += strings.Count(lit.Value, "{") - strings.Count(lit.Value, "}")
+		}
+	}
+	return depth
 }
 
 // bashppTrimEllipsis splits a trailing `...` off an argument word, returning
@@ -2136,11 +2190,44 @@ func bashppCallArg(w *Word) bool {
 	}
 	// A call that actually runs needs to pass values, not only literals, so a
 	// parameter expansion (`$x`), an arithmetic expansion (`$((n-1))`) or a
-	// quoted word carrying one is a valid argument. Command and process
-	// substitution stay excluded: they run a command, and the published call
-	// grammar keeps a Class R argument list side-effect-free, so `f($(x))`
-	// rolls back to the shell rather than being claimed.
+	// quoted word carrying one is a valid argument. Command substitution is
+	// admitted by the call argument list alone ([bashppArgWordSubst]); a
+	// default value and a channel capacity stay free of commands. Process
+	// substitution is excluded everywhere.
 	return bashppArgWordSafe(w)
+}
+
+// bashppArgWordSubst reports whether w is an argument word that carries a
+// command substitution, `up("$(echo hi)")` or `up($(echo hi))`, with every
+// other part an ordinary value-producing form. The substitution runs once,
+// when the argument is evaluated, and its output is the argument's text. A
+// parenthesis after a command word is a bash syntax error whatever the list
+// holds, so claiming this shape takes nothing from the shell.
+func bashppArgWordSubst(w *Word) bool {
+	if len(w.Parts) == 0 {
+		return false
+	}
+	for _, part := range w.Parts {
+		if !bashppArgPartSubst(part) {
+			return false
+		}
+	}
+	return true
+}
+
+func bashppArgPartSubst(part WordPart) bool {
+	switch part := part.(type) {
+	case *CmdSubst:
+		return !part.Backquotes && !part.TempFile && !part.ReplyVar
+	case *DblQuoted:
+		for _, inner := range part.Parts {
+			if !bashppArgPartSubst(inner) {
+				return false
+			}
+		}
+		return true
+	}
+	return bashppArgPartSafe(part)
 }
 
 // bashppArgWordSafe reports whether every part of w is a value-producing form

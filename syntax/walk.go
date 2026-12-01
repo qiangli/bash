@@ -472,6 +472,9 @@ func Walk(node Node, f func(Node) bool) {
 		walkList(node.ResultExprs, f)
 		walkNilable(node.Expr, f)
 		walkNilable(node.Call, f)
+		for _, call := range node.ResultCalls {
+			walkNilable(call, f)
+		}
 		walkNilable(node.Kw, f)
 		walkList(node.Results, f)
 		if node.FuncLit != nil {

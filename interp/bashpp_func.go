@@ -3003,7 +3003,43 @@ func (r *Runner) bashPPReturnStmt(ctx context.Context, ret *syntax.BashPPReturn)
 		r.bashPPReturnScalarExpr(ret.Expr)
 		return
 	}
+	if len(ret.ResultCalls) > 0 {
+		r.bashPPReturnTuple(ctx, ret)
+		return
+	}
 	r.bashPPReturnWords(ret)
+}
+
+// bashPPReturnTuple returns a result list holding a call, such as
+// `return 0, errors.New("boom")`. It has Go's own meaning, `t := f(x)`
+// followed by `return 0, t`: each call is bound once, left to right, through
+// the short-declaration evaluator, which is the one place that dispatches
+// declared, imported, predeclared and conversion calls alike; the list is then
+// read as plain values. A refused call leaves the return unsettled with the
+// failure already reported, so no value of the list is bound.
+func (r *Runner) bashPPReturnTuple(ctx context.Context, ret *syntax.BashPPReturn) {
+	results := append([]*syntax.Word(nil), ret.Results...)
+	for i, call := range ret.ResultCalls {
+		if call == nil || i >= len(results) {
+			continue
+		}
+		// The binding lives in the frame this return is about to unwind. The
+		// name is reserved by its bashpp_ prefix and trailing underscore.
+		name := &syntax.Lit{ValuePos: call.Pos(), ValueEnd: call.Pos(), Value: fmt.Sprintf("bashpp_result_%d_", i)}
+		failureMark := r.bashPPShortFailureSeq
+		r.bashPPShortDecl(ctx, &syntax.BashPPShortDecl{
+			Lhs: []*syntax.Lit{name}, Rhs: []*syntax.Word{results[i]},
+			Class: syntax.ClassR, OpPos: call.Pos(), GoRegion: true, Call: call,
+		})
+		if r.bashPPShortFailureSeq != failureMark || r.exit.code != 0 || r.exit.exiting || r.exit.fatalExit || r.exit.err != nil || r.bashPPPanicking() {
+			if r.bashPPShortFailureSeq == failureMark {
+				r.bashPPShortFailureSeq++
+			}
+			return
+		}
+		results[i] = &syntax.Word{Parts: []syntax.WordPart{name}}
+	}
+	r.bashPPReturnWords(&syntax.BashPPReturn{Kw: ret.Kw, Results: results})
 }
 
 // The helpers below are the arms of [Runner.bashPPReturnStmt]. Each has a host

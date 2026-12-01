@@ -53,8 +53,8 @@ func (e *emitter) returnStatement(n *syntax.BashPPReturn) (string, error) {
 		return "return " + x, err
 	}
 	var values []string
-	for i, w := range n.Results {
-		x, err := e.valueWord(w)
+	for i := range n.Results {
+		x, err := e.resultWord(n, i)
 		if err != nil {
 			return "", err
 		}
@@ -64,4 +64,14 @@ func (e *emitter) returnStatement(n *syntax.BashPPReturn) (string, error) {
 		values = append(values, x)
 	}
 	return "return " + strings.Join(values, ", "), nil
+}
+
+// resultWord lowers one value of a result list. A list such as
+// `return 0, errors.New("boom")` carries the positioned call for that result
+// in ResultCalls; it is emitted as the call, never as the text of its word.
+func (e *emitter) resultWord(n *syntax.BashPPReturn, i int) (string, error) {
+	if i < len(n.ResultCalls) && n.ResultCalls[i] != nil {
+		return e.call(n.ResultCalls[i])
+	}
+	return e.valueWord(n.Results[i])
 }

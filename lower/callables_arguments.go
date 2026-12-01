@@ -30,6 +30,11 @@ func (e *emitter) callArgument(c *syntax.BashPPCall, index int) (result string, 
 		}
 		return text, err
 	}
+	if index < len(c.ArgComposites) && c.ArgComposites[index] != nil && len(c.Args[index].Parts) != 1 {
+		// A composite literal written with spaces, `f([]int{1, 2, 3})`, is
+		// several source words; emit its typed tree, not their concatenation.
+		return e.expr(c.ArgComposites[index])
+	}
 	if name := c.Args[index].Lit(); e.funcs[name] && (e.callParameterType(c, index) == "string" || e.foreignParameterKind(c, index) == "callback") {
 		// A function named for a foreign callback parameter crosses by name,
 		// resolved by the module's generated resolver, exactly as the

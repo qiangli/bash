@@ -56,12 +56,16 @@ func (e *emitter) recordedReturn(n *syntax.BashPPReturn) (string, error) {
 		expressions = append(expressions, value)
 		payloads = append(payloads, e.projectionExpr(n.Expr).sourceType)
 	case len(n.Results) > 0:
-		for _, w := range n.Results {
-			value, err := e.valueWord(w)
+		for i, w := range n.Results {
+			value, err := e.resultWord(n, i)
 			if err != nil {
 				return "", err
 			}
 			expressions = append(expressions, value)
+			if i < len(n.ResultCalls) && n.ResultCalls[i] != nil {
+				payloads = append(payloads, "")
+				continue
+			}
 			payloads = append(payloads, e.projectionWord(w).sourceType)
 		}
 	default:
