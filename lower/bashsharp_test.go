@@ -169,3 +169,38 @@ func TestSharpMixedCheckControls(t *testing.T) {
 		}
 	}
 }
+
+func TestSharpMixedShellBindings(t *testing.T) {
+	cases := []struct{ setup, operand string }{
+		{"for i in 4; do :; done", "i"},
+		{"select choice in 4; do break; done", "choice"},
+		{"(( n=5 ))", "n"},
+		{"(( count++ ))", "count"},
+		{`: "${supplied:=5}"`, "supplied"},
+		{"read", "REPLY"},
+		{"mapfile", "MAPFILE"},
+		{"getopts a option", "OPTIND"},
+		{"getopts a option", "OPTARG"},
+		{"getopts a option", "option"},
+		{"builtin read value", "value"},
+		{`command -p eval "supplied=3"`, "supplied"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.setup, func(t *testing.T) {
+			source := tc.setup + "\nfunc g() int { return " + tc.operand + " + 1 }"
+			if err := CheckBashSharp(parseSharp(t, source)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	for _, body := range []string{`eval "supplied=3"`, `command builtin eval "supplied=3"`, "builtin source vars.sh"} {
+		if err := CheckBashSharp(parseSharp(t, "func g() int { "+body+"; return supplied + 1 }")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The shell checker has never required an ordinary short declaration to
+	// satisfy the full Go profile's source-order restrictions.
+	if err := CheckBashSharp(parseSharp(t, "a := 1\na := 2\necho $a")); err != nil {
+		t.Fatal(err)
+	}
+}

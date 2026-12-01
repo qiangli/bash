@@ -141,7 +141,7 @@ func CheckBashSharp(file *syntax.File) error {
 	if err := checkSharpObligations(file); err != nil {
 		return err
 	}
-	if diagnostics := checkProfile(file, file.Name, nil, true); len(diagnostics) != 0 {
+	if diagnostics := checkMixedScalars(file); len(diagnostics) != 0 {
 		return diagnostics
 	}
 	return nil
