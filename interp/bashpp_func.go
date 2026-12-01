@@ -1882,11 +1882,13 @@ func bashPPMethodTypeBindings(fn *bashPPFunc, typ syntax.BashPPTypeExpr) map[str
 // A trailing `...` spreads its argument instead of passing it: `f(xs...)`
 // hands the elements of xs to a variadic parameter, one argument each.
 func (r *Runner) bashPPCallArgValues(c *syntax.BashPPCall) []string {
-	values, _ := r.bashPPCallArgValuesWithCells(c)
+	values, _, _ := r.bashPPCallArgValuesWithCells(c)
 	return values
 }
 
-func (r *Runner) bashPPCallArgValuesWithCells(c *syntax.BashPPCall) ([]string, []*bashPPCell) {
+// bashPPCallArgValuesWithCells reports ok=false when an argument is refused
+// (already diagnosed, status 2); the call must then not run its callee.
+func (r *Runner) bashPPCallArgValuesWithCells(c *syntax.BashPPCall) ([]string, []*bashPPCell, bool) {
 	args := make([]string, 0, len(c.Args))
 	cells := make([]*bashPPCell, 0, len(c.Args))
 	for i, word := range c.Args {
@@ -1913,6 +1915,7 @@ func (r *Runner) bashPPCallArgValuesWithCells(c *syntax.BashPPCall) ([]string, [
 				r.errf("%s%v\n", r.bashErrPrefix(word.Pos()), err)
 				r.exit = exitStatus{code: 2}
 				r.bashPPShortFailureSeq++
+				return nil, nil, false
 			}
 		}
 		if cell != nil {
@@ -1932,7 +1935,7 @@ func (r *Runner) bashPPCallArgValuesWithCells(c *syntax.BashPPCall) ([]string, [
 		args = append(args, value)
 		cells = append(cells, copied)
 	}
-	return args, cells
+	return args, cells, true
 }
 
 // bashPPSpreadValues expands the `xs...` argument into the values it passes.
@@ -1974,7 +1977,10 @@ func (r *Runner) bashPPCallValues(c *syntax.BashPPCall, fn *bashPPFunc) (result 
 	}()
 	if fn.foreign != nil && fn.foreign.direct {
 		fn.foreign.call = c
-		args, cells := r.bashPPCallArgValuesWithCells(c)
+		args, cells, ok := r.bashPPCallArgValuesWithCells(c)
+		if !ok {
+			return nil, false
+		}
 		seen := map[string]bool{}
 		fn.foreign.argNames = fn.foreign.argNames[:0]
 		for _, name := range c.ArgNames {
@@ -2037,7 +2043,12 @@ func (r *Runner) bashPPCallValues(c *syntax.BashPPCall, fn *bashPPFunc) (result 
 			interfaces[i] = cell.interfaceValue
 		}
 	}
-	args, cells := r.bashPPCallArgValuesWithCells(c)
+	args, cells, ok := r.bashPPCallArgValuesWithCells(c)
+	if !ok {
+		r.bashPPCallChannels = nil
+		r.bashPPCallInterfaces = nil
+		return nil, false
+	}
 	r.bashPPCallChannels = nil
 	r.bashPPCallInterfaces = nil
 	names := c.ArgNames

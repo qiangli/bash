@@ -391,6 +391,11 @@ func Walk(node Node, f func(Node) bool) {
 			}
 		} else {
 			walkList(node.Args, f)
+			// An unspaced composite literal argument is also parsed as a typed
+			// expression; visit it once so static checks see its elements.
+			for _, arg := range node.ArgComposites {
+				walkNilable(arg, f)
+			}
 		}
 	case *BashPPCommandCall:
 		walkList(node.Before, f)

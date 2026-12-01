@@ -16,6 +16,7 @@ func TestBashPPMixedTypedExpressionValues(t *testing.T) {
 		{"integer-division", "func q() int { return 7 / 2 }\nfunc d(a int, b int) int { return a / b }\nvar x int = 7\nc := 7 / 2\nr := q()\ns := d(7, 2)\nt := x / 2\necho \"$c $r $s $t\"\n", "3 3 3 3\n"},
 		{"index-out-of-range", "func f() int {\n a := []int{1, 2}\n return a[3]\n}\nr := f()\necho \"r=[$r] st=$?\"\n", "BASHPP-ECOLLECTION-BOUNDS: index 3 out of bounds for length 2\nr=[] st=2\n"},
 		{"unknown-callee", "r := nosuch(3)\necho \"r=[$r] st=$?\"\n", "BASHPP-ECALL-UNDEFINED: undefined: nosuch\nr=[] st=2\n"},
+		{"bad-composite-arg-refused-before-callee", "func f(x []int) int { echo invoked; return 5 }\na := f([]int{\"text\"})\necho \"a=[$a] st=$?\"\necho continued\n", "BASHPP-ECOLLECTION-ELEMENT: cannot use string value as int\na=[] st=2\ncontinued\n"},
 		{"shell-return-unchanged", "f() { return 3; }\nf\necho \"st=$?\"\n", "st=3\n"},
 	}
 	for _, tc := range tests {
