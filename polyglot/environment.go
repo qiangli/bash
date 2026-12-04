@@ -1086,9 +1086,13 @@ func launchEnvironment(env map[string]string, paths []string) []string {
 	if len(paths) > 0 {
 		keep["PYTHONPATH"] = strings.Join(paths, string(os.PathListSeparator))
 	}
+	// environmentValue, not env[k]: on Windows the inherited process
+	// environment spells the search path "Path", so an exact-case map lookup
+	// misses it and the fence would start with no PATH at all. Every other
+	// language's launch environment already reads its keys this way.
 	for _, k := range []string{"PATH", "VIRTUAL_ENV", "CONDA_PREFIX"} {
-		if env[k] != "" {
-			keep[k] = env[k]
+		if value := environmentValue(env, k); value != "" {
+			keep[k] = value
 		}
 	}
 	keys := make([]string, 0, len(keep))

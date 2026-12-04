@@ -26,6 +26,25 @@ func TestPythonEnvironmentLaunchIsFixedAndSanitized(t *testing.T) {
 	}
 }
 
+// A Windows process environment spells the search path "Path". The Python
+// fence's launch environment must still hand the child a PATH, as every other
+// language's launch environment does; without it `import` of anything that
+// shells out, and the interpreter's own DLL search, start with no path.
+func TestPythonLaunchEnvironmentAcceptsWindowsPathSpelling(t *testing.T) {
+	entries := launchEnvironment(map[string]string{"Path": "/safe"}, nil)
+	joined := strings.Join(entries, "\n")
+	if runtime.GOOS == "windows" {
+		if !strings.Contains(joined, "PATH=/safe") {
+			t.Fatalf("windows-spelled Path dropped from the fence environment: %q", entries)
+		}
+	} else if strings.Contains(joined, "PATH=") {
+		t.Fatalf("case-insensitive lookup must stay Windows-only: %q", entries)
+	}
+	if exact := strings.Join(launchEnvironment(map[string]string{"PATH": "/safe"}, nil), "\n"); !strings.Contains(exact, "PATH=/safe") {
+		t.Fatalf("exact-case PATH dropped from the fence environment: %q", exact)
+	}
+}
+
 func TestDiscoverEnvironmentManagerMetadata(t *testing.T) {
 	root := t.TempDir()
 	pythonFixture(t, root)
