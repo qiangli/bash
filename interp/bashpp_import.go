@@ -39,24 +39,26 @@ type bashPPEvalRequest struct {
 	// interpreted program's selected toolchain identity and process semantics,
 	// while an in-place tool replacement in that GOROOT must not compile the
 	// helper which implements the interpreted program.
-	BuildGo    string
-	BuildEnv   []string
-	Dir        string
-	Env        []string
-	Stdin      io.Reader
-	Stdout     io.Writer
-	Stderr     io.Writer
-	Imports    map[string]string
-	Selector   []string
-	Args       []string
-	Results    int
-	Bridge     *bashPPNativeSession
-	Argv       []string
-	ModuleDir  string
-	RuntimeEnv []string
-	SourceDir  string
-	SourceFile string
-	EmbedDecls []bashPPEmbedDecl
+	BuildGo      string
+	BuildEnv     []string
+	BuildRoot    string
+	BuildVersion string
+	Dir          string
+	Env          []string
+	Stdin        io.Reader
+	Stdout       io.Writer
+	Stderr       io.Writer
+	Imports      map[string]string
+	Selector     []string
+	Args         []string
+	Results      int
+	Bridge       *bashPPNativeSession
+	Argv         []string
+	ModuleDir    string
+	RuntimeEnv   []string
+	SourceDir    string
+	SourceFile   string
+	EmbedDecls   []bashPPEmbedDecl
 	// CompanionFiles are non-Go same-package object companions, such as .s
 	// files, that may satisfy no-body declarations from the original Go
 	// source. They are bound into the dependency helper without compiling the
@@ -131,10 +133,17 @@ func (req bashPPEvalRequest) internalBuildGo() string {
 }
 
 func (req bashPPEvalRequest) internalBuildEnv() []string {
+	env := req.Env
 	if req.BuildEnv != nil {
-		return req.BuildEnv
+		env = req.BuildEnv
 	}
-	return req.Env
+	// Bind helper builds to the verified identity even if a caller supplied
+	// a different SDK environment. Do not alter the program's runtime env.
+	if req.BuildRoot != "" {
+		env = setEnvString(env, "GOROOT", req.BuildRoot)
+		env = setEnvString(env, "GOTOOLCHAIN", req.BuildVersion)
+	}
+	return env
 }
 
 // GoSourceLinkFlags supplies the original go command's -ldflags value.
@@ -238,7 +247,7 @@ type bashPPGoReview struct {
 
 // bashPPReviewedGoVersion is the one reviewed Go toolchain version for Bash#
 // Go imports. Every site below uses it so the next security bump is one line.
-const bashPPReviewedGoVersion = "go1.27.2"
+const bashPPReviewedGoVersion = "go1.27.4"
 
 // bashPPGoReviews is the testable allow-list for platforms on which P2A may
 // execute Go. Each digest reviews the bin/go payload in the official Go
@@ -247,12 +256,12 @@ const bashPPReviewedGoVersion = "go1.27.2"
 // archive SHA-256 was verified against https://go.dev/dl/?mode=json, then the
 // archive was extracted and bin/go (bin/go.exe on windows) hashed.
 var bashPPGoReviews = []bashPPGoReview{
-	{Version: bashPPReviewedGoVersion, GOOS: "darwin", GOARCH: "amd64", SHA256: "9dcac8694df86de211ac2ad95878187847b33763f4b6be12fbc035bec005787c"},
-	{Version: bashPPReviewedGoVersion, GOOS: "darwin", GOARCH: "arm64", SHA256: "516c1fbb53b5f8f4852f0c3c379d45bcff53a1032e5cd1a9ca1738f03ba07cb1"},
-	{Version: bashPPReviewedGoVersion, GOOS: "linux", GOARCH: "amd64", SHA256: "548d3c32f83fa81152f543eb1526be7884cfe0526eb5e9ce29d3eca14786e7e0"},
-	{Version: bashPPReviewedGoVersion, GOOS: "linux", GOARCH: "arm64", SHA256: "0e893a1a4ab5d00e64bcd9b22060a53377f90c076434ff0aa1bd2a330b657691"},
-	{Version: bashPPReviewedGoVersion, GOOS: "windows", GOARCH: "amd64", SHA256: "b8cd508a0a7aac883cd750e9e75eb306d219e726bdf1cde29009490729437fbf"},
-	{Version: bashPPReviewedGoVersion, GOOS: "windows", GOARCH: "arm64", SHA256: "177b6ec96f7d32378429af6004ca583ca019267aca94729abed2e1cbc2d19ca0"},
+	{Version: bashPPReviewedGoVersion, GOOS: "darwin", GOARCH: "amd64", SHA256: "74db2ff72e1c459f5d7ca5a475f7ffce289cc8781b2397bea84e98ecb90228c7"},
+	{Version: bashPPReviewedGoVersion, GOOS: "darwin", GOARCH: "arm64", SHA256: "d4f87582b3289f95d5913feeda16a0682e6ec9ac37b48a600b32b00fb58b1b81"},
+	{Version: bashPPReviewedGoVersion, GOOS: "linux", GOARCH: "amd64", SHA256: "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050"},
+	{Version: bashPPReviewedGoVersion, GOOS: "linux", GOARCH: "arm64", SHA256: "59c65090beeda377c09007eb8fae1c6aadf0a7b551e65ee13d461092d29e8005"},
+	{Version: bashPPReviewedGoVersion, GOOS: "windows", GOARCH: "amd64", SHA256: "8328d44e29aafb5779e4424c639fa18cbd0a437cf71faa0b0f1ccc7b2c6fb98c"},
+	{Version: bashPPReviewedGoVersion, GOOS: "windows", GOARCH: "arm64", SHA256: "304e57e24eaa3560004540ac1d597763690789473d73bf21e98c93ba7462cee4"},
 }
 
 type bashPPGoIdentityInfo struct {
@@ -728,7 +737,7 @@ func (r *Runner) bashPPEvalRequest() (bashPPEvalRequest, error) {
 	if !connected {
 		argv = append([]string{r.goSourceReexecArgv0()}, r.Params...)
 	}
-	return bashPPEvalRequest{CallbackOwner: r, CallbackDepth: r.bashPPTools.callbackDepth, PanicOnFault: r.bashPPTools.panicOnFault, LocalTypes: plan.localTypes, Instances: plan.instances, GenericTypes: plan.genericTypes, Selectors: plan.selectors, RuntimeEnv: runtimeEnv, ModuleDir: moduleDir, ImportPath: importPath, TestMain: testMain, FreshReexec: r.goSourceFreshReexec(), Argv: argv, Bridge: r.bashPPTools.bridge, Go: r.bashPPTools.goBinary, BuildGo: r.bashPPTools.buildGoBinary, BuildEnv: buildEnv, Dir: r.Dir, Env: env, Stdin: r.stdin,
+	return bashPPEvalRequest{CallbackOwner: r, CallbackDepth: r.bashPPTools.callbackDepth, PanicOnFault: r.bashPPTools.panicOnFault, LocalTypes: plan.localTypes, Instances: plan.instances, GenericTypes: plan.genericTypes, Selectors: plan.selectors, RuntimeEnv: runtimeEnv, ModuleDir: moduleDir, ImportPath: importPath, TestMain: testMain, FreshReexec: r.goSourceFreshReexec(), Argv: argv, Bridge: r.bashPPTools.bridge, Go: r.bashPPTools.goBinary, BuildGo: r.bashPPTools.buildGoBinary, BuildEnv: buildEnv, BuildRoot: r.bashPPTools.buildGoRoot, BuildVersion: r.bashPPTools.buildGoVersion, Dir: r.Dir, Env: env, Stdin: r.stdin,
 		Stdout: r.bashPPWriter(r.stdout), Stderr: r.bashPPWriter(r.stderr), Imports: r.bashPPImports, SourceDir: plan.sourceDir, SourceFile: plan.sourceFile, EmbedDecls: plan.embedDecls, CompanionFiles: plan.companionFiles, NativeFuncs: plan.nativeFuncs, MappedCompanions: plan.mapped, CompanionTrampolines: plan.trampolines, CompanionUnmappedFrames: plan.unmappedFrames, RootFiles: plan.rootFiles, CgoPackages: plan.cgo,
 		identity: &plan.identity, identityPlan: plan, localPlan: plan.localPlan}, nil
 }
@@ -931,7 +940,10 @@ func bashPPReviewedGoIdentity() (bashPPGoIdentityInfo, error) {
 	if err != nil {
 		return bashPPGoIdentityInfo{}, err
 	}
-	versionOut, err := exec.Command(real, "version").Output()
+	versionCmd := exec.Command(real, "version")
+	versionCmd.Env = setEnvString(os.Environ(), "GOROOT", root)
+	versionCmd.Env = setEnvString(versionCmd.Env, "GOTOOLCHAIN", bashPPReviewedGoVersion)
+	versionOut, err := versionCmd.Output()
 	if err != nil {
 		return bashPPGoIdentityInfo{}, fmt.Errorf("verify version: %w", err)
 	}
