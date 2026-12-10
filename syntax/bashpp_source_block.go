@@ -3,8 +3,6 @@ package syntax
 import (
 	"strings"
 	"unicode/utf8"
-
-	"github.com/qiangli/bash/polyglot"
 )
 
 // bashppSourceBlock claims only a complete fence header. Near misses return to
@@ -99,7 +97,9 @@ func (p *Parser) bashppSourceBlock() *SourceBlock {
 func (p *Parser) bashppRegisterFence(block *SourceBlock) {
 	if block.Alias == nil {
 		p.bashppRegisterSourceBlockFuncs(block.Language.Value, block.Body)
-	} else if row, ok := polyglot.LookupLanguage(block.Language.Value); ok && row.Text && block.Runner == nil {
+	} else if block.Runner == nil && bashppFenceLookahead[strings.ToLower(block.Language.Value)] == nil {
+		// Text fences have no source declaration reader. Mark the alias for
+		// qualified calls and let the interpreter resolve its processor.
 		// A trailing dot cannot collide with a declared function name.
 		p.bashppRegisterFunc(block.Alias.Value + ".")
 	}
