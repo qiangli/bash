@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -209,7 +210,7 @@ func (t Text) Analyze(ctx context.Context, source string) ([]Export, error) {
 // refusal: a row that declares Discover but a processor that simply has
 // nothing more to say (an untasked skill) is not a contract violation.
 func (t Text) runDiscover(ctx context.Context, source string) ([]Export, error) {
-	stdout, stderr, err := t.run(ctx, textKey(t.Type, "discover", source), source, *t.Discover, nil)
+	stdout, stderr, err := t.run(ctx, textKey(t.Type, "discover", source), source, t.Discover, nil, nil)
 	if err != nil {
 		if stderr != "" {
 			return nil, fmt.Errorf("%w: %s", err, stderr)
@@ -372,14 +373,49 @@ func materializeText(key, fileName, source string) (string, error) {
 	return file, nil
 }
 
-// run executes one verb of a built-in text row against a body materialized
-// under key: resolve the tool, exec `tool <verb args with
-// {file}/{dir}/{root}/{cwd}> <call args>` in WorkDir (the artifact's
-// directory by default). Stdout and stderr come back raw and trimmed; a
-// non-zero exit is reported in err with the exit code in its text — a
-// caller adds its own context (the fence/method names, or nothing for a
-// discovery run that is not itself a call).
-func (t Text) run(ctx context.Context, key, source string, verb Verb, args []any) (stdout, stderr string, err error) {
+type textOutput struct{ stdout, stderr io.Writer }
+
+// textProcessExit retains the processor status alongside its foreign error value.
+type textProcessExit struct {
+	status int
+	err    error
+}
+
+func (e *textProcessExit) Error() string { return e.err.Error() }
+func (e *textProcessExit) Unwrap() error { return e.err }
+
+// RunTextCommand runs the processor with the statement's streams and reports its exit status.
+func (m *Module) RunTextCommand(ctx context.Context, name string, stdout, stderr io.Writer, args ...string) (int, error) {
+	text, ok := m.runtime.(Text)
+	if !ok {
+		return 1, fmt.Errorf("module %s is not a text processor", m.plan.Language)
+	}
+	unlock, err := m.lock(ctx)
+	if err != nil {
+		return 1, err
+	}
+	defer unlock()
+	_, err = m.callText(ctx, text, name, StringsToAny(args), nil, &textOutput{stdout, stderr})
+	var exit *textProcessExit
+	if errors.As(err, &exit) {
+		return exit.status, nil
+	}
+	if err != nil {
+		return 1, err
+	}
+	return 0, nil
+}
+
+// IsTextProcessor reports whether the module invokes a text fence processor.
+func (m *Module) IsTextProcessor() bool {
+	if m == nil {
+		return false
+	}
+	_, ok := m.runtime.(Text)
+	return ok
+}
+
+func (t Text) run(ctx context.Context, key, source string, verb *Verb, args []any, output *textOutput) (stdout, stderr string, err error) {
 	fileName := t.FileName
 	if fileName == "" {
 		fileName = TextFileName(t.Type)
@@ -445,6 +481,9 @@ func (t Text) run(ctx context.Context, key, source string, verb Verb, args []any
 	}
 	var out, errBuf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errBuf
+	if output != nil {
+		cmd.Stdout, cmd.Stderr = output.stdout, output.stderr
+	}
 	runErr := cmd.Run()
 	// A text-fence verb returns text, so CRLF from Windows processors is
 	// normalized before removing trailing newlines. Preserve lone CR bytes
@@ -454,7 +493,20 @@ func (t Text) run(ctx context.Context, key, source string, verb Verb, args []any
 	if runErr != nil {
 		var exit *exec.ExitError
 		if errors.As(runErr, &exit) {
-			return stdout, stderr, fmt.Errorf("%s exited %d", toolName, exit.ExitCode())
+			// A failed discovery is a preparation failure, including during
+			// a discovered method's effect recheck. Only verb calls own $?.
+			if verb == t.Discover {
+				return stdout, stderr, fmt.Errorf("%s exited %d", toolName, exit.ExitCode())
+			}
+			if ctx.Err() != nil {
+				return stdout, stderr, ctx.Err()
+			}
+			code := exit.ExitCode()
+			if death := naturalWorkerDeath(exit.ProcessState); death.signal != 0 {
+				code = 128 + death.signal
+			}
+			detail := ErrorDetail{Message: fmt.Sprintf("%s exited %d", toolName, code)}
+			return stdout, stderr, &textProcessExit{status: code, err: detail.err()}
 		}
 		return stdout, stderr, runErr
 	}
@@ -486,7 +538,7 @@ func (t Text) discoveredVerb(name string) (Verb, bool) {
 // reached just because DiscoveredVerb's template can spell its name.
 // Stdout is the result; a non-zero status is the call error, with stderr
 // passed through.
-func (m *Module) callText(ctx context.Context, text Text, name string, args []any, kwargs map[string]any) (CallResult, error) {
+func (m *Module) callText(ctx context.Context, text Text, name string, args []any, kwargs map[string]any, output *textOutput) (CallResult, error) {
 	if len(kwargs) != 0 {
 		return CallResult{}, fmt.Errorf("text fence %s: %s does not accept named arguments", text.Type, name)
 	}
@@ -512,7 +564,7 @@ func (m *Module) callText(ctx context.Context, text Text, name string, args []an
 			return CallResult{}, fmt.Errorf("text fence %s.%s: %w", text.Type, name, err)
 		}
 	}
-	stdout, stderr, err := text.run(ctx, m.plan.ID, m.plan.Source, verb, args)
+	stdout, stderr, err := text.run(ctx, m.plan.ID, m.plan.Source, &verb, args, output)
 	result := CallResult{Value: stdout, Stderr: stderr}
 	if err != nil {
 		return result, fmt.Errorf("text fence %s.%s: %w", text.Type, name, err)

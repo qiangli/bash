@@ -806,7 +806,7 @@ func (m *Module) CallKeywords(ctx context.Context, name string, args []any, kwar
 		return embedded.CallFunc(ctx, m.plan, name, args, kwargs)
 	}
 	if text, ok := m.runtime.(Text); ok {
-		return m.callText(ctx, text, name, args, kwargs)
+		return m.callText(ctx, text, name, args, kwargs, nil)
 	}
 	if fence, ok := m.runtime.(RunnerFence); ok {
 		return m.callRunner(ctx, fence, name, args, kwargs)

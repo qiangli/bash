@@ -2687,6 +2687,17 @@ func (r *Runner) bashPPCall(ctx context.Context, c *syntax.BashPPCall) {
 		if !ok {
 			return
 		}
+		if fn.foreign != nil && fn.foreign.module.IsTextProcessor() {
+			if !r.bashPPForeignEffectsAllowed(ctx, fn.foreign) {
+				return
+			}
+			status, err := fn.foreign.module.RunTextCommand(ctx, fn.foreign.export.Name, r.bashPPWriter(r.stdout), r.bashPPWriter(r.stderr), args...)
+			if err != nil {
+				r.errf("bash++: foreign call %s failed: %v\n", fn.foreign.qualified, err)
+			}
+			r.exit = exitStatus{code: uint8(status)}
+			return
+		}
 		r.bashPPInvoke(ctx, fn, args)
 		return
 	}

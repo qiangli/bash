@@ -72,8 +72,6 @@ func (p *Parser) bashppEmbed(ce *CallExpr, redirs []*Redirect) *SourceBlock {
 		return block
 	}
 	block.Body = string(data)
-	if alias == "" {
-		p.bashppRegisterSourceBlockFuncs(language.Value, block.Body)
-	}
+	p.bashppRegisterFence(block)
 	return block
 }

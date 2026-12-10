@@ -1901,7 +1901,10 @@ func (p *Parser) bashppParenForm(ce *CallExpr) Command {
 	}
 	rparen := p.pos
 	p.next()
-	if !bashppCallTerminator(p.tok) && !(p.bashppFuncDepth > 0 && p.tok == _LitWord && p.val == "}") {
+	alias, _, qualified := strings.Cut(name.Value, ".")
+	fenceCommand := !short && !assignCall && qualified && p.bashppFuncNames[alias+"."] &&
+		(p.tok == orOr || p.tok == andAnd || p.tok == or || p.tok == orAnd)
+	if !bashppCallTerminator(p.tok) && !fenceCommand && !(p.bashppFuncDepth > 0 && p.tok == _LitWord && p.val == "}") {
 		txn.rollback(p)
 		return nil
 	}

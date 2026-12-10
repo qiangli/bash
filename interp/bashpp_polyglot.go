@@ -287,6 +287,25 @@ func (r *Runner) bashPPPrepareSourceBlocks(ctx context.Context, file *syntax.Fil
 	return restore, nil
 }
 
+// A processor consumes argv. Quoted shell words may contribute zero or more
+// fields, while bare Bash# arguments retain their expression semantics.
+func (r *Runner) bashPPTextRunArgs(call *syntax.BashPPCall) []string {
+	var args []string
+	for i, word := range call.Args {
+		if call.Ellipsis.IsValid() && i == len(call.Args)-1 {
+			return append(args, r.bashPPSpreadValues(word)...)
+		}
+		if len(word.Parts) == 1 {
+			if _, quoted := word.Parts[0].(*syntax.DblQuoted); quoted {
+				args = append(args, r.fields(word)...)
+				continue
+			}
+		}
+		args = append(args, r.bashPPExprValue(word))
+	}
+	return args
+}
+
 func foreignDecl(name string, sig polyglot.Signature) *syntax.BashPPFuncDecl {
 	base := name
 	if i := strings.LastIndexByte(name, '.'); i >= 0 {

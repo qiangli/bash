@@ -1997,6 +1997,9 @@ func (r *Runner) bashPPCallValues(c *syntax.BashPPCall, fn *bashPPFunc) (result 
 			success = false
 		}
 	}()
+	if fn.foreign != nil && fn.foreign.module.IsTextProcessor() && len(c.ArgNames) == 0 {
+		return r.bashPPTextRunArgs(c), r.exit.ok()
+	}
 	if fn.foreign != nil && fn.foreign.direct {
 		fn.foreign.call = c
 		args, cells, ok := r.bashPPCallArgValuesWithCells(c)
