@@ -247,7 +247,7 @@ type bashPPGoReview struct {
 
 // bashPPReviewedGoVersion is the one reviewed Go toolchain version for Bash#
 // Go imports. Every site below uses it so the next security bump is one line.
-const bashPPReviewedGoVersion = "go1.27.4"
+const bashPPReviewedGoVersion = "go1.27.5"
 
 // bashPPGoReviews is the testable allow-list for platforms on which P2A may
 // execute Go. Each digest reviews the bin/go payload in the official Go
@@ -256,12 +256,12 @@ const bashPPReviewedGoVersion = "go1.27.4"
 // archive SHA-256 was verified against https://go.dev/dl/?mode=json, then the
 // archive was extracted and bin/go (bin/go.exe on windows) hashed.
 var bashPPGoReviews = []bashPPGoReview{
-	{Version: bashPPReviewedGoVersion, GOOS: "darwin", GOARCH: "amd64", SHA256: "74db2ff72e1c459f5d7ca5a475f7ffce289cc8781b2397bea84e98ecb90228c7"},
-	{Version: bashPPReviewedGoVersion, GOOS: "darwin", GOARCH: "arm64", SHA256: "d4f87582b3289f95d5913feeda16a0682e6ec9ac37b48a600b32b00fb58b1b81"},
-	{Version: bashPPReviewedGoVersion, GOOS: "linux", GOARCH: "amd64", SHA256: "de0ae3e082ce7599eae4fb69fa2ef1e43b8f31ffd3fce62cdf81930aa9005050"},
-	{Version: bashPPReviewedGoVersion, GOOS: "linux", GOARCH: "arm64", SHA256: "59c65090beeda377c09007eb8fae1c6aadf0a7b551e65ee13d461092d29e8005"},
-	{Version: bashPPReviewedGoVersion, GOOS: "windows", GOARCH: "amd64", SHA256: "8328d44e29aafb5779e4424c639fa18cbd0a437cf71faa0b0f1ccc7b2c6fb98c"},
-	{Version: bashPPReviewedGoVersion, GOOS: "windows", GOARCH: "arm64", SHA256: "304e57e24eaa3560004540ac1d597763690789473d73bf21e98c93ba7462cee4"},
+	{Version: bashPPReviewedGoVersion, GOOS: "darwin", GOARCH: "amd64", SHA256: "feafef38e569f4155aef6a13de9f9ae06d1ddf6ab5276a0ce7bd3cda9e4f7100"},
+	{Version: bashPPReviewedGoVersion, GOOS: "darwin", GOARCH: "arm64", SHA256: "36596af896fb5cf4601a7a061e2df0df2a9367179692a0bf11a230908ffbf972"},
+	{Version: bashPPReviewedGoVersion, GOOS: "linux", GOARCH: "amd64", SHA256: "309fc42328fbde1e2e57f9f464c0114f7c2a87cd9096c054ea7fb258894168c9"},
+	{Version: bashPPReviewedGoVersion, GOOS: "linux", GOARCH: "arm64", SHA256: "0aca13891532a4677713f842e174ec88a1021d201694a2ff7dea3ecebcad54a7"},
+	{Version: bashPPReviewedGoVersion, GOOS: "windows", GOARCH: "amd64", SHA256: "cd2b16395b939317e74e2237612ebd7a95cca6d423427f71905fb26341cdb109"},
+	{Version: bashPPReviewedGoVersion, GOOS: "windows", GOARCH: "arm64", SHA256: "0b5256ee91987a8eed2daa7bd93e4664fb66c0bdae140a68396a0d54b5e8058d"},
 }
 
 type bashPPGoIdentityInfo struct {
