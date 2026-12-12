@@ -12,7 +12,7 @@ retains files/Info/package, `Load` links every mapped package into the one
 qualifiers (`mappedPkgName`, `qualifier`), and `Program.Packages` lists what
 was linked. `packages_test.go` (`TestMapped*`) runs the fixture, init order,
 diamond imports and the selector sites through `interp` against `go run`, and
-pins the go:embed refusal and the `%T` known difference.
+pins the go:embed refusal and `%T` parity with `go run` (the former known difference closed, see below).
 
 **Name mangling (implemented, Story #72, follow-up).** The collision
 diagnostic of §3.4 is gone: `mangleLinkedNames` renames every package-level
@@ -279,3 +279,10 @@ declare no name that also appears in another linked package, and that do not
 print mapped type names, should pass outright; the rest fail loudly on the
 new diagnostic instead of the old refusal, which is the honest state until
 M2 mangling.
+
+**Update (Sprint 838, 2026-12-11).** The `%T` difference is closed: since the
+relocation's fixture version correction (486cf384, module requires moved to
+`v0.0.0` for the canonical `github.com/qiangli/bash` path) a mapped `a.T`
+prints as `a.T` under `interp`, matching `go run`. Found by bisect on the gate
+host; the same output under Go 1.27.4 and 1.27.5. `TestMappedTypeNameMatchesGoRun`
+(formerly `TestMappedTypeNameKnownDifference`) now pins the parity.

@@ -711,7 +711,7 @@ func TestDuplicateTopLevelNameStillRefused(t *testing.T) {
 // main.__gosource_pkg_0_T where go run prints a.T. Pinned, not hidden; a
 // display name for the type would have to be registered by the native
 // dependency bridge, which mirrors the type into its helper under that name.
-func TestMappedTypeNameKnownDifference(t *testing.T) {
+func TestMappedTypeNameMatchesGoRun(t *testing.T) {
 	m := mappedProgram{
 		program: []Source{src("main.go", `package main
 
@@ -741,8 +741,11 @@ func Describe(t T) string { return fmt.Sprintf("%T", t) }
 	if want, got := "a.T {3} 3\na.T\n", goRunMapped(t, m); got != want {
 		t.Fatalf("go run = %q, want %q", got, want)
 	}
-	if want, got := "main.__gosource_pkg_0_T {3} 3\nmain.__gosource_pkg_0_T\n", runMapped(t, m); got != want {
-		t.Fatalf("interp = %q, want the pinned known difference %q (if a mapped type now keeps its package, update this test and FINDINGS-M1.md)", got, want)
+	// The %T difference recorded in FINDINGS-M1.md (a mapped a.T printed as
+	// main.__gosource_pkg_0_T) closed once the relocation corrected the
+	// fixture module versions (486cf384): interp now matches go run.
+	if want, got := "a.T {3} 3\na.T\n", runMapped(t, m); got != want {
+		t.Fatalf("interp = %q, want go run's %q", got, want)
 	}
 }
 
