@@ -97,6 +97,12 @@ func LexicalEvaluate[T any](left, right constant.Value, op token.Token, site Val
 		if constant.Sign(right) == 0 {
 			panic(ValueAbort{Err: &ValueError{Code: "BASHPP-EEXPR-DIVZERO", Message: "division by zero", Site: site}})
 		}
+		if op == token.QUO && left.Kind() == constant.Int && right.Kind() == constant.Int && lexicalIntegerResult[T]() {
+			// Integer operands divide as integers, as in Go and as the
+			// interpreter does (bashPPBinaryScalar): `5 / 2` is 2, not the
+			// rational 5/2 that would then fail an int narrowing.
+			op = token.QUO_ASSIGN
+		}
 		result = constant.BinaryOp(left, op, right)
 	case token.SHL, token.SHR:
 		if right.Kind() != constant.Int {
@@ -244,4 +250,17 @@ func LexicalAddress[T any](bindings *LexicalBindings, address *T, site ValueSite
 	}
 	*address = value
 	return address, nil
+}
+
+// lexicalIntegerResult reports whether T takes an integer division result:
+// an integer type, or an untyped (interface) result, matching the
+// interpreter's rule for an empty or integer result type.
+func lexicalIntegerResult[T any]() bool {
+	switch reflect.TypeFor[T]().Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Interface:
+		return true
+	}
+	return false
 }
