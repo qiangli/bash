@@ -284,13 +284,14 @@ func TestForeignErrorOptInGeneratedShape(t *testing.T) {
 			}
 			if mode == "execution" {
 				// The accepted callback bridge carries context and status on
-				// each calling Program, including these error-opt-in wrappers.
+				// each calling Program, including these error-opt-in wrappers;
+				// the call context also names the calling session's directory.
 				want = append(want,
 					"type__bpp0_foreignProgramState=__bpp0_rt.Program",
 					"func__bpp0_foreignErr0_fail(__bpp0_foreignProgram*__bpp0_foreignProgramState)(int,error){",
 					"func__bpp0_foreignErr0_touch(__bpp0_foreignProgram*__bpp0_foreignProgramState)error{",
-					"__bpp0_foreign0.Call(__bpp0_foreignProgram.Context,\"fail\")",
-					"__bpp0_foreign0.Call(__bpp0_foreignProgram.Context,\"touch\")",
+					"__bpp0_foreign0.Call(__bpp0_polyglot.WithCallerDir(__bpp0_foreignProgram.Context,__bpp0_foreignProgram.Session.Dir()),\"fail\")",
+					"__bpp0_foreign0.Call(__bpp0_polyglot.WithCallerDir(__bpp0_foreignProgram.Context,__bpp0_foreignProgram.Session.Dir()),\"touch\")",
 					"__bpp0_foreignErr0_fail(__bpp0_program)\n",
 					"__bpp0_foreignErr0_touch(__bpp0_program)\n",
 					"__bpp0_foreignProgram.SetStatus(__bpp0_rt.ExitCode(err))",
