@@ -1526,6 +1526,11 @@ func (r *Runner) bashPPShortDecl(ctx context.Context, d *syntax.BashPPShortDecl)
 			r.bashPPShortDeclCall(ctx, d, fn)
 			return
 		}
+		// Binding a promoted method can panic while dereferencing its
+		// receiver. Let the frame unwind so a deferred call can recover.
+		if r.bashPPPanicking() {
+			return
+		}
 		// A Go conversion is spelled exactly like a call, so the Go front end
 		// delivers `f := MyFloat(3)` as one. Evaluate it as the conversion it
 		// is: the result then carries the defined type, and with it the method
