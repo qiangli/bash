@@ -241,6 +241,14 @@ func TestMain(m *testing.M) {
 				fmt.Println("not-terminal")
 			}
 			os.Exit(0)
+		case "sparse_fd_layout":
+			for fd := 3; fd <= 8; fd++ {
+				if term.IsTerminal(fd) {
+					fmt.Print(fd)
+				}
+			}
+			fmt.Println()
+			os.Exit(0)
 		case "sig_reset_default":
 			// Standalone-shell repro for VSC-PCTS TP712: ignore then reset
 			// SIGUSR2 with the OS-default reset seam opted in, announce

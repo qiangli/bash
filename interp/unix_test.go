@@ -426,6 +426,16 @@ func TestRunnerTerminalExecInheritedSparseFD(t *testing.T) {
 		t.Fatalf("external command output differs with inherited sparse FD 8:\nwant: %q\n got: %q", want, got)
 	}
 
+	// Check the descriptor layout as well as the command result. WithInheritedFds
+	// promises to retain fd 8 for later child execution, without turning the
+	// sparse handoff into a contiguous range merely because fd 8 is open.
+	// (macOS Bash closes non-stdio inherited descriptors at startup, so it is
+	// only the oracle for the terminal command above, not this handoff.)
+	got = run(t, goshCmd("GOSH_CMD=sparse_fd_layout $GOSH_PROG"))
+	if got != "8\r\n" {
+		t.Fatalf("sparse inherited FD layout = %q, want fd 8 only", got)
+	}
+
 	// The first external command does not mention fd 8. It must not make
 	// that already-open terminal disappear before the later external command
 	// receives it. This is the sparse-fd path which ExtraFiles cannot encode.
