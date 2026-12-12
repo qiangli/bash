@@ -179,14 +179,45 @@ func classifyBashPPPackage(f bashPPPackageFacts, path string) bashPPCapability {
 	return capExternalPureGo
 }
 
-// bashPPGoListFacts runs `go list -json` for one import path.
+// bashPPGoListFacts runs `go list -json` for one import path in the build
+// context the helper is compiled in, not the host's.
+//
+// The dependency worker and the re-exec helper are built pure Go
+// (CGO_ENABLED=0: bashPPBridgeBuild, gosource_reexec.go), so that is the file
+// set classification must read. Listing under the ambient CGO_ENABLED made the
+// answer a property of the host: with cgo on, `net` and `os/user` list their
+// optional cgo resolver files and were refused as "requires cgo" although the
+// worker never compiles them.
+//
+// A package that only builds with cgo lists no Go file at all under
+// CGO_ENABLED=0 -- its sources land in IgnoredGoFiles, indistinguishable from a
+// platform mismatch. Only then is it listed again with cgo on, purely to name
+// the reason: if that listing has cgo files, those facts are returned and the
+// package is refused as requiring cgo. `go list` reads build constraints only,
+// so the second listing needs no C compiler.
 func bashPPGoListFacts(ctx context.Context, req bashPPEvalRequest, path string) (bashPPPackageFacts, error) {
 	target, err := bashPPImportListTarget(ctx, req, path)
 	if err != nil {
 		return bashPPPackageFacts{}, err
 	}
+	facts, err := bashPPGoListFactsCgo(ctx, req, path, target, "0")
+	if err != nil || len(facts.GoFiles) > 0 || len(facts.IgnoredGoFiles) == 0 {
+		return facts, err
+	}
+	withCgo, cgoErr := bashPPGoListFactsCgo(ctx, req, path, target, "1")
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return bashPPPackageFacts{}, ctxErr
+	}
+	if cgoErr == nil && len(withCgo.CgoFiles) > 0 {
+		return withCgo, nil
+	}
+	return facts, nil
+}
+
+// bashPPGoListFactsCgo is one `go list -json` with CGO_ENABLED pinned.
+func bashPPGoListFactsCgo(ctx context.Context, req bashPPEvalRequest, path, target, cgoEnabled string) (bashPPPackageFacts, error) {
 	cmd := exec.CommandContext(ctx, req.internalBuildGo(), "list", "-e", "-json", target)
-	cmd.Dir, cmd.Env = req.Dir, req.internalBuildEnv()
+	cmd.Dir, cmd.Env = req.Dir, setEnvString(req.internalBuildEnv(), "CGO_ENABLED", cgoEnabled)
 	var out, errBuf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errBuf
 	if err := cmd.Run(); err != nil {

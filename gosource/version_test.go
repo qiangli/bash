@@ -2,6 +2,7 @@ package gosource
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -72,6 +73,23 @@ func TestGoSourceCheckerConfigurationAndAutomaticCgo(t *testing.T) {
 	_, err := Parse(strings.NewReader(source), "fake.go", Options{})
 	if err == nil || !strings.Contains(err.Error(), "undefined: missing") || strings.Contains(err.Error(), "could not import C") {
 		t.Fatalf("FakeImportC load: %v", err)
+	}
+	// Automatic enablement follows go/build's CGO_ENABLED, as cmd/go does
+	// (TestCgoAutomaticEnablementRefusesDisabledEnvironment pins the refusal),
+	// so the enabled half pins CGO_ENABLED=1 itself instead of inheriting
+	// whatever the host running the suite happens to set.
+	const helper = "GOSOURCE_CGO_ENABLED_HELPER"
+	if os.Getenv(helper) != "1" {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(executable, "-test.run=^TestGoSourceCheckerConfigurationAndAutomaticCgo$")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=1", helper+"=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("CGO_ENABLED=1 helper: %v: %s", err, output)
+		}
+		return
 	}
 	_, err = Parse(strings.NewReader(strings.TrimPrefix(source, "// -fakeImportC\n")), "real.go", Options{})
 	if err == nil || !strings.Contains(err.Error(), "undefined: missing") || strings.Contains(err.Error(), "could not import C") {
