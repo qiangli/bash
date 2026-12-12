@@ -29,15 +29,16 @@ that this engine is STABLE (bug fixes against the pinned coordinate only).
 
 ## Build / test / lint
 
-The `Makefile` wraps the common flows: `make build`, `make test-quick` (the push gate, `make test` is its alias: build + `go test -short`, without the test files tagged `//go:build full`), `make test-full` (the release runner: compiles every full-tag package test binary once, then runs every top-level test, example and fuzz seed corpus in a separate bounded process), `make tidy`, `make clean`. It writes reconciled package/test/subtest inventory and result files to `artifacts/full-test/`. CI runs `test-quick` on every push (`.github/workflows/test.yml`) and the full suite plus the race gate and the Bash 5.2 confirm on `v*` tags / `workflow_dispatch` (`full-tests.yml`) — split 2026-09-17, when the full suite passed two hours per push. For finer-grained control use the underlying `go` commands:
+The `Makefile` wraps the common flows: `make build`, `make test-quick` (the push gate, `make test` is its alias: build + `go test -short`, without the test files tagged `//go:build full`), `make test-full` (`bashy dag test-full`: `go test -tags full` over every package, with a 90m budget per package; see DAG.md), `make tidy`, `make clean`. The per-test bounded runner `scripts/test-full.sh` (every top-level test, example and fuzz seed corpus in its own process, reconciled inventory and results in `artifacts/full-test/`) was `make test-full` until the Makefile became the dag forwarder (2026-11-20) and is still run directly. CI runs `test-quick` on every push (`.github/workflows/test.yml`) and the full suite plus the race gate and the Bash 5.2 confirm on `v*` tags / `workflow_dispatch` (`full-tests.yml`) — split 2026-09-17, when the full suite passed two hours per push. For finer-grained control use the underlying `go` commands:
 
 ```sh
 # Build everything
 go build ./...
 
 # Run all tests (mirrors the full-tests workflow; push CI runs `make test-quick`).
-# -timeout=30m as in `make test-full`: ./lower alone takes ~11 min, past go's 10m default.
-go test -tags full -timeout=30m ./...
+# -timeout=90m as in `make test-full`: the timeout bounds a whole package, and
+# ./interp alone takes ~45 min on the gate host (./lower ~13 min).
+go test -tags full -timeout=90m ./...
 cd moreinterp && go test -timeout=30m ./...   # separate Go module, must be tested independently
 
 # Race detector and 32-bit (CI runs both on Linux only)

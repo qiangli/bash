@@ -189,12 +189,15 @@ Effects: read
 
 ### test-full
 Run the existing full-tag regression suite without changing test selections.
+The timeout is the whole package's budget, not one test's: `./interp` runs
+its 2583 top-level tests essentially serially and took 44.5 min alone on the
+32-core gate host (Sprint 847; slowest test 60 s), so 30m always expired.
 Effects: exec, net, read, write
 
 ```bash
 set -e
-GOWORK=off go test -mod=readonly -count=1 -tags full -timeout=30m ./...
-(cd cmd && GOWORK=off go test -mod=readonly -count=1 -tags full -timeout=30m ./...)
+GOWORK=off go test -mod=readonly -count=1 -tags full -timeout=90m ./...
+(cd cmd && GOWORK=off go test -mod=readonly -count=1 -tags full -timeout=90m ./...)
 ```
 
 ### smoke
