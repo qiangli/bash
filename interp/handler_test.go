@@ -892,7 +892,7 @@ func TestHandlerContextAsyncOutputOutlivesScript(t *testing.T) {
 	src := fmt.Sprintf("set -o posix; %s 3 >/dev/null 2>&1 & /usr/bin/env true; echo D $!", sleepPath)
 	want := regexp.MustCompile(`^D [0-9]+\n$`)
 
-	if bash, err := exec.LookPath("bash"); err == nil {
+	if bash, ok := gnuBash(t); ok {
 		start := time.Now()
 		out, err := exec.Command(bash, "--posix", "-c", src).Output()
 		if err != nil {

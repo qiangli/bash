@@ -420,7 +420,7 @@ func TestRunnerTerminalExecInheritedSparseFD(t *testing.T) {
 		gotCmd.Env = append(os.Environ(), interp.BashyInheritedFdsEnv+"=8")
 		return gotCmd
 	}
-	want := run(t, exec.Command("bash", "-c", script))
+	want := run(t, exec.Command(requireGNUBash(t), "-c", script))
 	got := run(t, goshCmd(script))
 	if got != want {
 		t.Fatalf("external command output differs with inherited sparse FD 8:\nwant: %q\n got: %q", want, got)
@@ -649,7 +649,7 @@ done
 		return string(got)
 	}
 
-	want := run(t, exec.Command("bash", "-c", script))
+	want := run(t, exec.Command(requireGNUBash(t), "-c", script))
 	got := run(t, exec.Command(os.Getenv("GOSH_PROG"), script))
 	if got != want {
 		t.Fatalf("terminal-aware system tools differ across the shell boundary:\nwant: %q\n got: %q", want, got)
