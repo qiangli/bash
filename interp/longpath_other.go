@@ -18,7 +18,7 @@ func accessLongFile(path string, mode uint32, original error) error {
 	return original
 }
 
-func openLongExecPath(path string) (*os.File, bool, error) {
+func openLongExecPath(path, lookupPath string) (*os.File, bool, error) {
 	return nil, false, nil
 }
 

@@ -322,17 +322,13 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
 			})
 		}
 		scriptPath := execPath
-		if lookupDir != hc.Dir {
-			// On Linux, a retained cwd is represented by /proc/self/fd/N.
-			// os/exec resolves a relative Cmd.Path before applying Cmd.Dir,
-			// so a relative explicit path or PATH entry would otherwise be
-			// interpreted from the host process's cwd. Anchor only the path
-			// passed to execve; argv[0], diagnostics, and the exported "_"
-			// value keep the spelling the shell resolved.
-			execPath = anchorExecPath(lookupDir, execPath)
-		}
 		diagnosticScriptPath := execPath
-		if !shellPathAbs(diagnosticScriptPath) {
+		if runtime.GOOS == "linux" {
+			// The child chdirs to Cmd.Dir before execve. Keep the retained cwd
+			// descriptor in Cmd.Dir and in parent-side lookups: Linux passes the
+			// actual execve pathname to a shebang interpreter as the script name.
+			diagnosticScriptPath = anchorExecPath(lookupDir, execPath)
+		} else if !shellPathAbs(diagnosticScriptPath) {
 			// Cmd.Start resolves a relative executable against Cmd.Dir, but
 			// missingShebangInterpreter runs in this process. Anchor the
 			// diagnostic read to the runner's logical directory as well;
@@ -340,7 +336,7 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
 			// leak as the raw os/exec error whenever the host cwd differs.
 			diagnosticScriptPath = shellPathJoinAbs(lookupDir, diagnosticScriptPath)
 		}
-		longExecFile, longExecPath, err := openLongExecPath(execPath)
+		longExecFile, longExecPath, err := openLongExecPath(execPath, diagnosticScriptPath)
 		if err != nil {
 			fmt.Fprintln(hc.Stderr, err)
 			return ExitStatus(126)
@@ -383,31 +379,20 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
 		}
 		defer func() { fds.finish() }()
 		extraFiles := fds.extraFiles
-		// A retained Linux cwd is addressed through /proc/self/fd/N. A shebang
-		// interpreter reopens that pathname after execve, when the runner's
-		// close-on-exec cwd descriptor would normally be gone. Export a private
-		// duplicate in the next ExtraFiles slot and rewrite only the internal
-		// exec path to its stable child descriptor number. For ordinary relative
-		// paths, the ENOEXEC fallback keeps scriptPath's shell-visible spelling;
-		// paths beyond PATH_MAX must instead be reopened through the descriptor.
-		var retainedExecDir *os.File
+		identityPath := execPath
+		if runtime.GOOS == "linux" {
+			identityPath = diagnosticScriptPath
+		}
 		if longExecPath {
+			// The original pathname exceeds the kernel's limit. Linux supplies
+			// the execve pathname to the interpreter, which opens it again, so
+			// a shebang script in this fallback necessarily sees the fd path.
 			childFD := 3 + len(extraFiles)
 			extraFiles = append(extraFiles, longExecFile)
 			execPath = fmt.Sprintf("/proc/self/fd/%d", childFD)
 			// If execve reports ENOEXEC, the fallback shell must reopen the
 			// same descriptor path; the original pathname is still too long.
 			scriptPath = execPath
-		} else if lookupDir != hc.Dir && hc.runner.dirFile != nil && !shellPathAbs(path) {
-			retainedExecDir, err = dupRunnerDir(hc.runner.dirFile)
-			if err != nil {
-				fmt.Fprintln(hc.Stderr, err)
-				return ExitStatus(1)
-			}
-			defer retainedExecDir.Close()
-			childFD := 3 + len(extraFiles)
-			extraFiles = append(extraFiles, retainedExecDir)
-			execPath = anchorExecPath(fmt.Sprintf("/proc/self/fd/%d", childFD), path)
 		}
 		var env []string
 		if hc.ExecClearEnv {
@@ -433,7 +418,7 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
 		// consume this private hint before dispatch. An explicitly opened
 		// /dev/null is not a closed descriptor and must not acquire the hint.
 		env = removeExecEnvValue(env, execFD1ClosedEnv)
-		if isClosedFdWriter(hc.Stdout) && isInstalledCoreutilsExecutable(execPath) {
+		if isClosedFdWriter(hc.Stdout) && isInstalledCoreutilsExecutable(identityPath) {
 			env = setExecEnvValue(env, execFD1ClosedEnv, "1")
 		}
 		// `exec CMD` is execve everywhere it can be, and execve inherits
@@ -454,7 +439,7 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
 			fmt.Fprintln(hc.Stderr, err)
 			return ExitStatus(126)
 		}
-		owned, handoffArgs, handoffEnv, handoffFiles, err := prepareOwnedExec(hc.runner, execPath, cmdArgs, env, extraFiles)
+		owned, handoffArgs, handoffEnv, handoffFiles, err := prepareOwnedExec(hc.runner, execPath, identityPath, cmdArgs, env, extraFiles)
 		if err != nil {
 			fmt.Fprintln(hc.Stderr, err)
 			return ExitStatus(126)
@@ -531,8 +516,9 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
 				defer state.current.CompareAndSwap(replacement, nil)
 			}
 		}
-		if hc.ExecReplace && !proxyReplace {
-			if replaced, err := execReplace(ctx, execPath, cmdArgs, env, execStdin, execStdout, execStderr, owned); replaced {
+		// The long-path alias uses a descriptor slot installed by Cmd.Start.
+		if hc.ExecReplace && !proxyReplace && !longExecPath {
+			if replaced, err := execReplace(ctx, execDir, execPath, cmdArgs, env, execStdin, execStdout, execStderr, owned); replaced {
 				return err
 			}
 		}

@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
 	"github.com/qiangli/bash/interp"
 	"github.com/qiangli/bash/syntax"
+	"golang.org/x/sys/unix"
 )
 
 func TestDefaultExecHandlerResolvesRelativeProgramsFromRunnerDir(t *testing.T) {
@@ -86,6 +86,52 @@ func TestDefaultExecHandlerResolvesRelativeProgramsFromRunnerDir(t *testing.T) {
 				}
 			}
 			if got := output.String(); got != want {
+				t.Fatalf("output=%q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestDefaultExecHandlerShebangKeepsRelativeScriptPath(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"stable-cwd", "renamed-cwd"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			working := filepath.Join(root, "working")
+			if err := os.MkdirAll(filepath.Join(working, "scripts"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			const script = "#!/bin/sh\nprintf '%s\\n' \"$0\"\n"
+			if err := os.WriteFile(filepath.Join(working, "scripts", "show-path"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			runner, err := interp.New(interp.Dir(working), interp.StdIO(nil, &output, &output))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name == "renamed-cwd" {
+				prime, err := syntax.NewParser().Parse(strings.NewReader("cd ."), "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := runner.Run(context.Background(), prime); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(working, filepath.Join(root, "moved")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const operand = "./scripts/./show-path"
+			file, err := syntax.NewParser().Parse(strings.NewReader(operand), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := runner.Run(context.Background(), file); err != nil {
+				t.Fatalf("run: %v; output=%q", err, output.String())
+			}
+			if got, want := output.String(), operand+"\n"; got != want {
 				t.Fatalf("output=%q, want %q", got, want)
 			}
 		})

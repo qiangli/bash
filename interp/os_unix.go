@@ -11,15 +11,17 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/unix"
-	"golang.org/x/term"
 	"github.com/qiangli/bash/interp/ownedexec"
 	"github.com/qiangli/bash/syntax"
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
 // umaskMu serializes the read-then-restore dance for [syscall.Umask],
@@ -593,7 +595,7 @@ func waitExecCmd(ctx context.Context, cmd *exec.Cmd) (err error, user, sys time.
 	}
 }
 
-func execReplace(ctx context.Context, path string, args, env []string, stdin any, stdout any, stderr any, owned *ownedExecHandoff) (bool, error) {
+func execReplace(ctx context.Context, dir, path string, args, env []string, stdin any, stdout any, stderr any, owned *ownedExecHandoff) (bool, error) {
 	hc := HandlerCtx(ctx)
 	// syscall.Exec has no directory argument. The Runner keeps its working
 	// directory in-process, so after a shell `cd` it can differ from the Go
@@ -601,7 +603,7 @@ func execReplace(ctx context.Context, path string, args, env []string, stdin any
 	// from the wrong directory and, in particular, skip a chdir failure that a
 	// normal child launch must report. Fall back to exec.Cmd, whose Dir applies
 	// the logical cwd without mutating the embedding process.
-	if !execReplaceCwdMatches(hc.Dir) {
+	if !execReplaceCwdMatches(dir) {
 		return false, nil
 	}
 	files := []struct {
@@ -706,6 +708,15 @@ func execReplace(ctx context.Context, path string, args, env []string, stdin any
 func execReplaceCwdMatches(dir string) bool {
 	if dir == "" {
 		return false
+	}
+	if runtime.GOOS == "linux" && strings.HasPrefix(dir, "/proc/self/fd/") {
+		// Separate bind mounts can share a device and inode but resolve
+		// relative paths differently (for example, through ..).
+		retained, err := os.Readlink(dir)
+		actual, cwdErr := os.Readlink("/proc/self/cwd")
+		if err != nil || cwdErr != nil || retained != actual {
+			return false
+		}
 	}
 	processDir, err := os.Stat(".")
 	if err != nil {

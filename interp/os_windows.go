@@ -18,9 +18,9 @@ import (
 	"time"
 	"unsafe"
 
-	"golang.org/x/sys/windows"
 	"github.com/qiangli/bash/syntax"
 	"github.com/qiangli/bash/winmode"
+	"golang.org/x/sys/windows"
 )
 
 // mkfifo creates a FIFO at path. Windows has no filesystem node that is a
@@ -395,7 +395,7 @@ func waitExecCmd(ctx context.Context, cmd *exec.Cmd) (err error, user, sys time.
 	return err, user, sys
 }
 
-func execReplace(ctx context.Context, path string, args, env []string, stdin any, stdout any, stderr any, owned *ownedExecHandoff) (bool, error) {
+func execReplace(ctx context.Context, dir, path string, args, env []string, stdin any, stdout any, stderr any, owned *ownedExecHandoff) (bool, error) {
 	return false, nil
 }
 

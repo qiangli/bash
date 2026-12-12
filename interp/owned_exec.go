@@ -88,8 +88,8 @@ func ownedExecNeeded(args, env []string) bool {
 // prepareOwnedExec replaces argv with a short private invocation and leaves
 // only env strings that the native Unix exec layer can safely carry. The child
 // reconstitutes the complete original environment before command dispatch.
-func prepareOwnedExec(r *Runner, path string, args, env []string, extraFiles []*os.File) (*ownedExecHandoff, []string, []string, []*os.File, error) {
-	if !ownedExecNeeded(args, env) || !r.ownsExecutable(path) {
+func prepareOwnedExec(r *Runner, path, identityPath string, args, env []string, extraFiles []*os.File) (*ownedExecHandoff, []string, []string, []*os.File, error) {
+	if !ownedExecNeeded(args, env) || !r.ownsExecutable(identityPath) {
 		return nil, args, env, extraFiles, nil
 	}
 	f, err := os.CreateTemp("", ".bashy-owned-exec-*")

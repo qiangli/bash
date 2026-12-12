@@ -82,12 +82,17 @@ func accessLongFile(path string, mode uint32, original error) error {
 	return unix.Faccessat(int(file.Fd()), "", mode, unix.AT_EACCESS|unix.AT_EMPTY_PATH)
 }
 
-func openLongExecPath(path string) (*os.File, bool, error) {
-	_, err := os.Stat(path)
+func openLongExecPath(path, lookupPath string) (*os.File, bool, error) {
+	if len(path) < unix.PathMax && len(lookupPath) >= unix.PathMax {
+		// The parent-side prefix may overflow PATH_MAX even though the
+		// executable fits in a single lookup from the child's cwd.
+		return nil, false, nil
+	}
+	_, err := os.Stat(lookupPath)
 	if !errors.Is(err, unix.ENAMETOOLONG) {
 		return nil, false, nil
 	}
-	file, err := openLongPath(path, 0)
+	file, err := openLongPath(lookupPath, 0)
 	return file, true, err
 }
 
