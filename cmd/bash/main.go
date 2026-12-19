@@ -13,6 +13,7 @@ import (
 	"os"
 
 	"github.com/bashsharp/bashsharp/cli"
+	"github.com/qiangli/bash/cmd/internal/sigstart"
 	"github.com/qiangli/bash/interp/ownedexec"
 )
 
@@ -26,6 +27,12 @@ func main() {
 	}
 	if adoptingOwnedFrame {
 		cli.AdoptGoSourceProcessEnvironment()
+	}
+	if !adoptingOwnedFrame {
+		if err := sigstart.Install(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(126)
+		}
 	}
 	cli.Main()
 }

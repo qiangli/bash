@@ -102,19 +102,7 @@ f
 		t.Fatalf("script BASH_SOURCE stack: err=%v output=%q want=%q", err, out, want)
 	}
 
-	// Include a Go-runtime fault signal as well as an ordinary async signal.
-	// Both dispositions must remain immutable after trap action/reset attempts.
-	for _, sig := range []string{"TERM", "USR1", "SEGV"} {
-		t.Run(sig, func(t *testing.T) {
-			cmd := exec.Command("/bin/sh", "-c",
-				`trap '' "$SIG"; exec "$LAUNCHER" -c 'trap "echo BAD" "$SIG"; trap - "$SIG"; kill -s "$SIG" $$; echo survived'`)
-			cmd.Env = append(os.Environ(), "SIG="+sig, "LAUNCHER="+launcher)
-			out, err := cmd.CombinedOutput()
-			if err != nil || string(out) != "survived\n" {
-				t.Fatalf("%s/%s: err=%v output=%q", runtime.GOOS, sig, err, out)
-			}
-		})
-	}
+	checkInheritedSignals(t, launcher)
 
 	// Bash's upstream fixtures copy $THIS_SH without knowing that the shipped
 	// Unix executable is a launcher/payload pair. The harness sideband keeps a
@@ -132,5 +120,43 @@ f
 	out, err = cmd.CombinedOutput()
 	if err != nil || string(out) != "relocated" {
 		t.Fatalf("relocated launcher: err=%v output=%q", err, out)
+	}
+}
+
+func checkInheritedSignals(t *testing.T, launcher string) {
+	t.Helper()
+	// Include a Go-runtime fault signal as well as an ordinary async signal.
+	// Both dispositions must remain immutable after trap action/reset attempts.
+	for _, sig := range []string{"TERM", "USR1", "SEGV", "BUS", "FPE", "ILL"} {
+		t.Run(sig, func(t *testing.T) {
+			cmd := exec.Command("/bin/sh", "-c",
+				`trap '' "$SIG"; exec "$LAUNCHER" -c 'trap "echo BAD" "$SIG"; trap - "$SIG"; kill -s "$SIG" $$; echo survived'`)
+			cmd.Env = []string{"SIG=" + sig, "LAUNCHER=" + launcher, "PATH=" + os.Getenv("PATH")}
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != "survived\n" {
+				t.Fatalf("%s/%s: err=%v output=%q", runtime.GOOS, sig, err, out)
+			}
+		})
+	}
+
+}
+
+// The raw, stripped product must work without the launcher's environment.
+func TestProductWithoutLauncher(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds both product shells")
+	}
+	for _, shell := range []string{"bash", "sh"} {
+		t.Run(shell, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), shell)
+			build := exec.Command("../scripts/go-product.sh", "build", "-trimpath", "-ldflags", "-s -w", "-o", path, "./"+shell)
+			build.Dir = ".."
+			build.Env = append(os.Environ(), "CGO_ENABLED=0")
+			if out, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("build: %v: %s", err, out)
+			}
+			checkInheritedSignals(t, path)
+			checkTP714(t, path)
+		})
 	}
 }
