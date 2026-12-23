@@ -23,9 +23,9 @@ func TestExitErrorStatusLowByteZero(t *testing.T) {
 		{name: "zero", code: 0, want: nil},
 		{name: "one", code: 1, want: ExitStatus(1)},
 		{name: "255", code: 255, want: ExitStatus(255)},
-		{name: "256", code: 256, want: nil},
+		{name: "256", code: 256, want: ExitStatus(1)},
 		{name: "257", code: 257, want: ExitStatus(1)},
-		{name: "powershell missing -196608 (0xFFFD0000)", code: -196608, want: nil},
+		{name: "powershell missing -196608 (0xFFFD0000)", code: -196608, want: ExitStatus(1)},
 		{name: "negative with low byte", code: -196607, want: ExitStatus(1)},
 	}
 	for _, tc := range tests {
