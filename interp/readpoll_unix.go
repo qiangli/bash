@@ -31,12 +31,8 @@ func signalReader(ctx context.Context, f *os.File, wake <-chan struct{}) io.Read
 }
 
 func fdReadableNow(f *os.File) bool {
-	pollFd := []unix.PollFd{{
-		Fd:     int32(f.Fd()),
-		Events: unix.POLLIN | unix.POLLHUP | unix.POLLERR,
-	}}
-	n, err := unix.Poll(pollFd, 0)
-	return err == nil && n > 0 && pollFd[0].Revents != 0
+	ready, err := pollReadReady(int(f.Fd()), 0)
+	return err == nil && ready
 }
 
 func taskReadReadyNow(f *os.File) bool {
@@ -46,12 +42,8 @@ func taskReadReadyNow(f *os.File) bool {
 	}
 	ready := false
 	if err := raw.Control(func(fd uintptr) {
-		pollFd := []unix.PollFd{{
-			Fd:     int32(fd),
-			Events: unix.POLLIN | unix.POLLHUP | unix.POLLERR,
-		}}
-		n, pollErr := unix.Poll(pollFd, 0)
-		ready = pollErr == nil && n > 0 && pollFd[0].Revents != 0
+		ok, pollErr := pollReadReady(int(fd), 0)
+		ready = pollErr == nil && ok
 	}); err != nil {
 		return false
 	}
@@ -212,18 +204,14 @@ func (r *timeoutFileReader) Read(p []byte) (int, error) {
 				msec = 1 // sub-millisecond remaining: round up, don't busy-spin
 			}
 		}
-		pollFd := []unix.PollFd{{
-			Fd:     int32(fd),
-			Events: unix.POLLIN | unix.POLLHUP | unix.POLLERR,
-		}}
-		n, err := unix.Poll(pollFd, int(msec))
+		ready, err := pollReadReady(fd, msec)
 		if err == unix.EINTR {
 			continue
 		}
 		if err != nil {
 			return 0, err
 		}
-		if n > 0 && pollFd[0].Revents != 0 {
+		if ready {
 			// Readable (data, EOF, or hangup) — let the real read decide.
 			return r.file.Read(p)
 		}
