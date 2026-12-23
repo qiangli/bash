@@ -1222,8 +1222,14 @@ func (e *exitStatus) fromHandlerError(err error) {
 	if errors.As(err, &exit) {
 		*e = exitStatus(exit)
 	} else if errors.As(err, &es) {
-		e.err = err
-		e.code = uint8(es)
+		// Preserve exitStatus invariant: err must be nil when code is 0.
+		if uint8(es) == 0 {
+			e.err = nil
+			e.code = 0
+		} else {
+			e.err = err
+			e.code = uint8(es)
+		}
 	} else {
 		e.fatal(err) // handler's custom fatal error
 	}

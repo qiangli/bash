@@ -786,7 +786,7 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
 					SignalName: name,
 				}
 			}
-			return ExitStatus(err.ExitCode())
+			return exitErrorStatus(err.ExitCode())
 		case *exec.Error:
 			// did not start
 			fmt.Fprintf(hc.Stderr, "%v\n", err)
@@ -802,6 +802,19 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
 			return err
 		}
 	}
+}
+
+// exitErrorStatus converts a process exit code (from *exec.ExitError.ExitCode)
+// into a shell handler error. On Windows, a 32-bit exit code whose low byte is
+// zero (e.g. 256, or PowerShell -File missing = -196608 = 0xFFFD0000) truncates
+// to ExitStatus(0). Returning a non-nil ExitStatus(0) violates the exitStatus
+// invariant (err != nil requires code != 0) and panics in Runner.Run; return
+// nil instead to match MSYS bash's 8-bit truncation of $?.
+func exitErrorStatus(code int) error {
+	if es := ExitStatus(code); es != 0 {
+		return es
+	}
+	return nil
 }
 
 // execBudgetRefusal is shared by true execve replacement and os/exec Start.
