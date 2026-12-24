@@ -740,6 +740,10 @@ type Runner struct {
 	// subshells do not share nor inherit the background PIDs they can wait for.
 	bgProcs []*bgProc
 
+	// procSubstPipes holds the process substitutions of the commands being
+	// run, innermost last; see [Runner.stmtSync].
+	procSubstPipes []procSubstPipe
+
 	// lastBang is the most recently started asynchronous job. Unlike bgProcs,
 	// it is deliberately retained after wait reaps that job: Bash keeps $!
 	// unchanged until another asynchronous job is started.

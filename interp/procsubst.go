@@ -24,6 +24,9 @@ type procSubstPipe interface {
 	openWriter() (*os.File, error)
 	// openReader opens the substitution's read end (`>(cmd)`).
 	openReader() (*os.File, error)
+	// commandEnded says that the command which got the path is over. The
+	// path may still be opened later.
+	commandEnded()
 	// cleanup releases the rendezvous once the substitution is done. It is
 	// safe to call after the opened end has been closed.
 	cleanup()

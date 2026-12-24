@@ -15,6 +15,7 @@ import (
 
 type procSubstFIFO struct {
 	fifoPath string
+	hold     *fifoHold // nil where the kernel does not need it
 }
 
 // newProcSubstPipe creates the FIFO backing one process substitution.
@@ -38,7 +39,12 @@ func (r *Runner) newProcSubstPipe(substWrites bool) (procSubstPipe, error) {
 			return nil, fmt.Errorf("giving up at creating fifo: %v", err)
 		}
 	}
-	return &procSubstFIFO{fifoPath: path}, nil
+	hold, err := newFIFOHold(path, substWrites)
+	if err != nil {
+		os.Remove(path)
+		return nil, fmt.Errorf("cannot open fifo: %v", err)
+	}
+	return &procSubstFIFO{fifoPath: path, hold: hold}, nil
 }
 
 func (f *procSubstFIFO) path() string { return f.fifoPath }
@@ -48,13 +54,29 @@ func (f *procSubstFIFO) path() string { return f.fifoPath }
 // command or the shell's own redirection alike.
 
 func (f *procSubstFIFO) openWriter() (*os.File, error) {
+	if f.hold != nil {
+		return f.hold.open(os.O_WRONLY)
+	}
 	return os.OpenFile(f.fifoPath, os.O_WRONLY, 0)
 }
 
 func (f *procSubstFIFO) openReader() (*os.File, error) {
+	if f.hold != nil {
+		return f.hold.open(os.O_RDONLY)
+	}
 	return os.OpenFile(f.fifoPath, os.O_RDONLY, 0)
 }
 
+func (f *procSubstFIFO) commandEnded() {
+	if f.hold != nil {
+		f.hold.commandEnded()
+	}
+}
+
 func (f *procSubstFIFO) cleanup() {
+	if f.hold != nil {
+		f.hold.cleanup()
+		return
+	}
 	os.Remove(f.fifoPath)
 }

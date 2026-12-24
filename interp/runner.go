@@ -104,7 +104,7 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 					r.lastExpandExit = exitStatus{code: 1}
 					return nil
 				}
-				_, err = io.Copy(w, f)
+				_, err = io.Copy(w, fifoReader(ctx, f))
 				f.Close()
 				return err
 			}
@@ -260,6 +260,7 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 				return "", err
 			}
 			path := pipe.path()
+			r.procSubstPipes = append(r.procSubstPipes, pipe)
 
 			r2 := r.subshell(true)
 			stdout := r.origStdout
@@ -5218,6 +5219,18 @@ func stmtUpdatesPipeStatus(st *syntax.Stmt) bool {
 // the redirection bookkeeping: a recursive Go-form call re-enters stmtSync
 // once per interpreted level.
 func (r *Runner) stmtSync(ctx context.Context, st *syntax.Stmt) {
+	pipes := len(r.procSubstPipes)
+	r.stmtSyncCmd(ctx, st)
+	if len(r.procSubstPipes) > pipes {
+		for i, pipe := range r.procSubstPipes[pipes:] {
+			pipe.commandEnded()
+			r.procSubstPipes[pipes+i] = nil
+		}
+		r.procSubstPipes = r.procSubstPipes[:pipes]
+	}
+}
+
+func (r *Runner) stmtSyncCmd(ctx context.Context, st *syntax.Stmt) {
 	if len(st.Redirs) == 0 && st.Cmd != nil && bashPPGoFormCommand(st.Cmd) {
 		r.stmtSyncGoForm(ctx, st)
 		return
@@ -12028,7 +12041,7 @@ func (r *Runner) open(ctx context.Context, path string, flags int, mode os.FileM
 	dir, name := filepath.Split(path)
 	dir = strings.TrimSuffix(dir, "/")
 	if dir == r.tempDir && strings.HasPrefix(name, fifoNamePrefix) {
-		return os.OpenFile(path, flags, mode)
+		return openProcSubstFIFO(path, flags, mode)
 	}
 	// The Windows counterpart is a //./pipe/ named pipe (procsubst_windows.go);
 	// os.OpenFile hands that local-device path to CreateFile as is, and this

@@ -2946,7 +2946,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				exit.code = 1
 				return exit
 			}
-			content, rerr := io.ReadAll(f)
+			content, rerr := io.ReadAll(fifoReader(ctx, f))
 			if rerr != nil {
 				r.errf("%s%s: %s: %s\n", r.bashErrPrefix(pos), name, path, bashOSError(rerr))
 				exit.code = 1
@@ -2963,7 +2963,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 			file, err = p.Parse(bytes.NewReader(content), path)
 		} else {
 			if r.noOpSetState["verbose"] {
-				content, rerr := io.ReadAll(f)
+				content, rerr := io.ReadAll(fifoReader(ctx, f))
 				if rerr != nil {
 					return failf(1, "source: %v\n", rerr)
 				}
@@ -4106,6 +4106,9 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 					}
 				}
 			}
+			if f, ok := input.(*os.File); ok {
+				input = fifoReader(readCtx, f)
+			}
 			if !r.bashPPArmBeforeBlock(ctx) {
 				return r.exit
 			}
@@ -5103,7 +5106,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				return failf(2, "%s: blocking non-regular input is unavailable inside a Bash++ task\n", name)
 			}
 		}
-		scanner := bufio.NewScanner(src)
+		scanner := bufio.NewScanner(fifoReader(ctx, src))
 		scanner.Split(mapfileSplit(delim[0], dropDelim))
 		lineNum := 0
 		for scanner.Scan() {

@@ -162,6 +162,8 @@ func (p *procSubstNamedPipe) createInstance(first bool) (windows.Handle, error) 
 
 func (p *procSubstNamedPipe) path() string { return p.shellPath }
 
+func (p *procSubstNamedPipe) commandEnded() {}
+
 // connectInstance blocks until a consumer opens the substituted path, like
 // the blocking FIFO open on Unix. A client that connected between
 // CreateNamedPipe and here is reported as ERROR_PIPE_CONNECTED.
