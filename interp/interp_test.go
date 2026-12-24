@@ -5220,6 +5220,15 @@ type swap32_posix`, "swap32_posix is a function\nswap32_posix () \n{ \n    local
 		"f() { local a; echo ${a-unset}; }; export a=4; f",
 		"unset\n",
 	},
+	// A child gets no value the shell has taken out of the environment. The
+	// output goes to a file: a pipeline flattens the scopes this is about.
+	{"export a=1; (export -n a; $ENV_PROG >e; grep '^a=' <e; echo end)", "end\n"},
+	{"export a=1; (unset a; a=2; $ENV_PROG >e; grep '^a=' <e; echo end)", "end\n"},
+	{"export a=1; (unset a; (a=2; $ENV_PROG >e; grep '^a=' <e; echo end))", "end\n"},
+	{"export a=1; (unset a; export a=3; $ENV_PROG >e; grep '^a=' <e)", "a=3\n"},
+	{"export -n INTERP_GLOBAL; $ENV_PROG >e; grep '^INTERP_GLOBAL=' <e; echo end", "end\n"},
+	{"unset INTERP_GLOBAL; INTERP_GLOBAL=2; $ENV_PROG >e; grep '^INTERP_GLOBAL=' <e; echo end", "end\n"},
+	{"f() { export -n INTERP_GLOBAL; $ENV_PROG >e; grep '^INTERP_GLOBAL=' <e; echo end; }; f", "end\n"},
 	{
 		"set -o posix; f() { foo=abc :; typeset +x foo; $ENV_PROG | grep '^foo='; }; f; declare -p foo",
 		"foo=abc\ndeclare -x foo=\"abc\"\n",

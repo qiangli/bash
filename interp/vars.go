@@ -706,17 +706,19 @@ func execEnv(env expand.Environ) []string {
 		if name == BashyInheritedFdsEnv || name == BashyInheritedHandlesEnv || name == BashyHardIgnoreEnv || name == bashyParentPIDEnv || name == bashyCasedEnv {
 			continue
 		}
-		if !vr.IsSet() && !vr.Local {
+		if !vr.Local && (!vr.IsSet() || !vr.Exported) {
 			// If a variable is set globally but unset in the
-			// runner, we need to ensure it's not part of the final
+			// runner, or no longer exported there, we need to
+			// ensure its older value is not part of the final
 			// list. Seems like zeroing the element is enough.
 			// This is a linear search, but this scenario should be
 			// rare, and the number of variables shouldn't be large.
 			// Unset *locals* are skipped: like bash's invisible
 			// variables they merely shadow within the shell, so an
 			// exported global beneath them still reaches children.
+			prefix := name + "="
 			for i, kv := range list {
-				if strings.HasPrefix(kv, name+"=") {
+				if strings.HasPrefix(kv, prefix) {
 					list[i] = ""
 				}
 			}
