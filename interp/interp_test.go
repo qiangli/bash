@@ -5229,6 +5229,15 @@ type swap32_posix`, "swap32_posix is a function\nswap32_posix () \n{ \n    local
 	{"export -n INTERP_GLOBAL; $ENV_PROG >e; grep '^INTERP_GLOBAL=' <e; echo end", "end\n"},
 	{"unset INTERP_GLOBAL; INTERP_GLOBAL=2; $ENV_PROG >e; grep '^INTERP_GLOBAL=' <e; echo end", "end\n"},
 	{"f() { export -n INTERP_GLOBAL; $ENV_PROG >e; grep '^INTERP_GLOBAL=' <e; echo end; }; f", "end\n"},
+	// A new local is exported when the variable it hides is.
+	{"export a=1; f() { local a=2; $ENV_PROG >e; grep '^a=' <e; }; f; $ENV_PROG >e; grep '^a=' <e", "a=2\na=1\n"},
+	{"export a=1; f() { local a; a=2; $ENV_PROG >e; grep '^a=' <e; }; f", "a=2\n"},
+	{"export a=1; f() { local a; $ENV_PROG >e; grep '^a=' <e; }; f", "a=1\n"},
+	{"export a=1; g() { $ENV_PROG >e; grep '^a=' <e; }; f() { local a=2; g; }; f", "a=2\n"},
+	{"export a=1; f() { local a=2; declare -p a; }; f", "declare -x a=\"2\"\n"},
+	{"export a=1; f() { local +x a=2; $ENV_PROG >e; grep '^a=' <e; }; f", "a=1\n"},
+	{"export a=1; f() { local a=2; export -n a; $ENV_PROG >e; grep '^a=' <e; }; f", "a=1\n"},
+	{"a=1; f() { local a=2; $ENV_PROG >e; grep '^a=' <e; echo end; }; f", "end\n"},
 	{
 		"set -o posix; f() { foo=abc :; typeset +x foo; $ENV_PROG | grep '^foo='; }; f; declare -p foo",
 		"foo=abc\ndeclare -x foo=\"abc\"\n",

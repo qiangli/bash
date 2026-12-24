@@ -696,7 +696,7 @@ func execEnv(env expand.Environ) []string {
 			if !vr.IsSet() && vr.Local && named.Prev.Exported && named.Prev.Kind == expand.String {
 				list = append(list, name+"="+named.Prev.String())
 			}
-			if vr.Exported && (vr.Kind == expand.String || vr.Kind == expand.NameRef || vr.Kind == expand.Object) {
+			if vr.IsSet() && vr.Exported && (vr.Kind == expand.String || vr.Kind == expand.NameRef || vr.Kind == expand.Object) {
 				list = append(list, name+"="+execEnvValue(vr))
 			}
 		}
@@ -723,7 +723,7 @@ func execEnv(env expand.Environ) []string {
 				}
 			}
 		}
-		if vr.Exported && (vr.Kind == expand.String || vr.Kind == expand.NameRef || vr.Kind == expand.Object) {
+		if vr.IsSet() && vr.Exported && (vr.Kind == expand.String || vr.Kind == expand.NameRef || vr.Kind == expand.Object) {
 			list = append(list, name+"="+execEnvValue(vr))
 		}
 	}

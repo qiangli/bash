@@ -8414,6 +8414,11 @@ func (r *Runner) cmdGeneral(ctx context.Context, cm syntax.Command) {
 				vr.Local = false
 			} else if local {
 				vr.Local = true
+				// As in bash, a new local is exported when the variable
+				// it hides is; the modes below can still change that.
+				if vr.Kind != expand.NameRef && r.lookupVar(name).Exported {
+					vr.Exported = true
+				}
 				// `typeset OPTIND=N` (or `local OPTIND=N`) inside a
 				// function resets bash's getopts internal pointers
 				// to track the new value. Without this, the
