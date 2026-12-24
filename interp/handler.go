@@ -404,8 +404,10 @@ func DefaultExecHandler(killTimeout time.Duration) ExecHandlerFunc {
 		}
 		// GNU Bash always injects `_` into an external command's environment
 		// as the resolved command pathname, even though `_` is not exported as
-		// a shell variable (variables.c:put_command_name_into_env).
-		env = setExecEnvValue(env, "_", envCommandPath)
+		// a shell variable (variables.c:put_command_name_into_env). An
+		// inherited `_` is exported until the shell first sets it, so put the
+		// entry in one place either way.
+		env = append(removeExecEnvValue(env, "_"), "_="+envCommandPath)
 		// Identity checks run in this process, before exec: execPath may now
 		// name an ExtraFiles descriptor that exists only in the child.
 		if parent := hc.runner.childParentPIDBridge(ctx, diagnosticScriptPath, cmdArgs[0]); parent != "" {

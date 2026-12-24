@@ -685,49 +685,73 @@ func execEnvValue(vr expand.Variable) string {
 	return vr.Str
 }
 
+// execEnv lists what a child of the shell gets as its environment: one
+// NAME=VALUE entry for each exported name, sorted by name. Variables live in
+// maps, so without the sort two runs of the same command would get the same
+// variables in a different order. A name that is unset, or no longer exported,
+// has no entry at all; an empty one would reach the child.
 func execEnv(env expand.Environ) []string {
-	list := make([]string, 0, 64)
+	type entry struct{ name, value string }
+	list := make([]entry, 0, 64)
+	index := make(map[string]int, 64)
+	set := func(name, value string) {
+		if i, ok := index[name]; ok {
+			list[i].value = value
+			return
+		}
+		index[name] = len(list)
+		list = append(list, entry{name, value})
+	}
+	gone := map[string]bool{}
+	private := func(name string) bool {
+		switch name {
+		case BashyInheritedFdsEnv, BashyInheritedHandlesEnv, BashyHardIgnoreEnv, bashyParentPIDEnv, bashyCasedEnv:
+			return true
+		}
+		return false
+	}
+	exported := func(vr expand.Variable) bool {
+		return vr.IsSet() && vr.Exported && (vr.Kind == expand.String || vr.Kind == expand.NameRef || vr.Kind == expand.Object)
+	}
 	if o, ok := env.(*overlayEnviron); ok && o.parent == nil {
 		for _, named := range o.values {
 			name, vr := named.Name, named.Variable
-			if name == BashyInheritedFdsEnv || name == BashyInheritedHandlesEnv || name == BashyHardIgnoreEnv || name == bashyParentPIDEnv || name == bashyCasedEnv {
+			if private(name) {
 				continue
 			}
 			if !vr.IsSet() && vr.Local && named.Prev.Exported && named.Prev.Kind == expand.String {
-				list = append(list, name+"="+named.Prev.String())
+				set(name, named.Prev.String())
 			}
-			if vr.IsSet() && vr.Exported && (vr.Kind == expand.String || vr.Kind == expand.NameRef || vr.Kind == expand.Object) {
-				list = append(list, name+"="+execEnvValue(vr))
-			}
-		}
-		return list
-	}
-	for name, vr := range env.Each {
-		if name == BashyInheritedFdsEnv || name == BashyInheritedHandlesEnv || name == BashyHardIgnoreEnv || name == bashyParentPIDEnv || name == bashyCasedEnv {
-			continue
-		}
-		if !vr.Local && (!vr.IsSet() || !vr.Exported) {
-			// If a variable is set globally but unset in the
-			// runner, or no longer exported there, we need to
-			// ensure its older value is not part of the final
-			// list. Seems like zeroing the element is enough.
-			// This is a linear search, but this scenario should be
-			// rare, and the number of variables shouldn't be large.
-			// Unset *locals* are skipped: like bash's invisible
-			// variables they merely shadow within the shell, so an
-			// exported global beneath them still reaches children.
-			prefix := name + "="
-			for i, kv := range list {
-				if strings.HasPrefix(kv, prefix) {
-					list[i] = ""
-				}
+			if exported(vr) {
+				set(name, execEnvValue(vr))
 			}
 		}
-		if vr.IsSet() && vr.Exported && (vr.Kind == expand.String || vr.Kind == expand.NameRef || vr.Kind == expand.Object) {
-			list = append(list, name+"="+execEnvValue(vr))
+	} else {
+		// Each reports outer scopes first, so a later entry replaces an
+		// earlier one, or takes it out.
+		for name, vr := range env.Each {
+			if private(name) {
+				continue
+			}
+			if exported(vr) {
+				set(name, execEnvValue(vr))
+				delete(gone, name)
+			} else if !vr.Local && (!vr.IsSet() || !vr.Exported) {
+				// Locals are skipped: like bash's invisible variables they
+				// merely shadow within the shell, so an exported global
+				// beneath them still reaches children.
+				gone[name] = true
+			}
 		}
 	}
-	return list
+	slices.SortFunc(list, func(a, b entry) int { return strings.Compare(a.name, b.name) })
+	out := make([]string, 0, len(list)+8) // room for what the callers add
+	for _, e := range list {
+		if !gone[e.name] {
+			out = append(out, e.name+"="+e.value)
+		}
+	}
+	return out
 }
 
 // execEnvWithFuncs is like execEnv but also serialises any exported
@@ -740,23 +764,17 @@ func (r *Runner) execEnvWithFuncs() []string {
 		if !r.writeEnv.Get(name).Exported {
 			continue
 		}
-		prefix := name + "="
-		for i, kv := range list {
-			if strings.HasPrefix(kv, prefix) {
-				list[i] = ""
-			}
-		}
-		list = append(list, prefix+r.lookupVar(name).String())
+		list = setExecEnvValue(list, name, r.lookupVar(name).String())
 	}
 	if len(r.exportedFuncs) == 0 {
 		return list
 	}
-	for name := range r.exportedFuncs {
+	for _, name := range slices.Sorted(maps.Keys(r.exportedFuncs)) {
 		body, ok := r.Funcs[name]
 		if !ok {
 			continue
 		}
-		list = append(list, "BASH_FUNC_"+name+"%%="+bashExportedFuncValue(name, body))
+		list = setExecEnvValue(list, "BASH_FUNC_"+name+"%%", bashExportedFuncValue(name, body))
 	}
 	return list
 }
