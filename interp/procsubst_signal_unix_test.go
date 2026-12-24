@@ -74,7 +74,8 @@ coproc { read -r x; echo "$x"; }; echo c >&${COPROC[1]}; read -r y <&${COPROC[0]
 // started meanwhile gets hold of them.
 func TestProcSubstEndsAreNotInherited(t *testing.T) {
 	t.Parallel()
-	const count = `/bin/sh -c 'n=0; for f in 3 4 5 6 7 8 9; do if { : <&$f; } 2>/dev/null; then n=$((n+1)); fi; done; echo $n'`
+	// In a subshell: a failed redirection of a special builtin ends dash.
+	const count = `/bin/sh -c 'n=0; for f in 3 4 5 6 7 8 9; do if ( : <&$f ) 2>/dev/null; then n=$((n+1)); fi; done; echo $n'`
 	got := runProcSubstScript(t, count+"; : <(echo a) >(cat); "+count)
 	if lines := strings.Fields(got); len(lines) != 2 || lines[0] != lines[1] {
 		t.Errorf("open descriptors in a program before and after: %q", lines)
