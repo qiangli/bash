@@ -329,14 +329,16 @@ func TestLegacyToSplitComparison(t *testing.T) {
 		t.Fatalf("legacy baseline to split B comparison failed: %v", err)
 	}
 
-	// Comparing different explicit artifacts (A vs B) must reject:
+	// Comparing different explicit artifacts (A vs B) in the same mode must reject:
 	explicitA := evidence{
 		SchemaVersion: 1,
 		Artifact:      "A",
 		BashPPMode:    "0",
 		Fixtures:      []string{"a", "b"},
 	}
-	if err := compare(&splitB, explicitA); err == nil || !strings.Contains(err.Error(), "baseline artifact differs") {
+	explicitAMode1 := explicitA
+	explicitAMode1.BashPPMode = "1"
+	if err := compare(&splitB, explicitAMode1); err == nil || !strings.Contains(err.Error(), "baseline artifact differs") {
 		t.Fatalf("explicit artifact A to B comparison should reject with 'baseline artifact differs', got: %v", err)
 	}
 

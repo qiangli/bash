@@ -12,7 +12,9 @@ import (
 )
 
 func TestS243UnchangedIssue43164(t *testing.T) {
-	dir := filepath.Join(runtime.GOROOT(), "test", "fixedbugs", "issue43164.dir")
+	// Vendored verbatim from Go test/fixedbugs/issue43164.dir (with Go's
+	// licence header) because module toolchains omit GOROOT/test.
+	dir := filepath.Join("testdata", "issue43164")
 	var sources []gosource.Source
 	for _, name := range []string{"a.go", "b.go"} {
 		path := filepath.Join(dir, name)
