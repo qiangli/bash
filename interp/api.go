@@ -1140,6 +1140,9 @@ type Runner struct {
 // so that an [ExecHandlerFunc] can e.g. mimic `exit 0` or fatal errors
 // with specific exit codes.
 type exitStatus struct {
+	// An intervening statement replaces lastExit and re-arms the warning.
+	warnedStoppedJobs bool
+
 	// code is the exit status code.
 	// When code is zero, err must be nil.
 	code uint8
@@ -1278,6 +1281,9 @@ type callFrame struct {
 }
 
 type bgProc struct {
+	// Only jobs adopted after a foreground stop can stop again during fg.
+	foregroundStop chan uint8
+
 	// closed when the background process finishes,
 	// after which point the result fields below are set.
 	done chan struct{}

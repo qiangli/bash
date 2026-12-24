@@ -350,6 +350,9 @@ func Run(ctx context.Context, opts Options) error {
 			if opts.OnEOF != nil && opts.OnEOF() {
 				continue
 			}
+			if errors.Is(err, io.EOF) && ctx.Err() == nil && r.WarnStoppedJobsOnExit() {
+				continue
+			}
 			return nil // EOF (Ctrl-D) — clean exit
 		}
 		if strings.TrimSpace(line) == "" {
@@ -509,7 +512,7 @@ func runAssumedTTY(ctx context.Context, opts Options, histFile string, r *interp
 		line, err := t.ReadLine()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				if opts.OnEOF != nil && opts.OnEOF() {
+				if (opts.OnEOF != nil && opts.OnEOF()) || (ctx.Err() == nil && r.WarnStoppedJobsOnExit()) {
 					continue
 				}
 				return nil
@@ -738,6 +741,10 @@ func runFallback(ctx context.Context, r *interp.Runner, stdin io.Reader, stdout,
 			line, err := readInteractiveLine(stdin)
 			if err != nil && line == "" {
 				if errors.Is(err, io.EOF) {
+					if input == "" && ctx.Err() == nil && r.WarnStoppedJobsOnExit() {
+						_, _ = io.WriteString(stdout, ps1())
+						continue
+					}
 					return nil
 				}
 				return err

@@ -38,6 +38,10 @@ test-race: FORCE
 bashpp-race-gate: FORCE
 	@command -v bashy >/dev/null || { echo "requires bashy: https://github.com/qiangli/bashy"; exit 127; }; bashy dag bashpp-race-gate
 
+# Compare job control in the checkout's CLI and GNU Bash 5.3 on the same PTY cases.
+confirm-terminal: FORCE
+	@command -v bashy >/dev/null || { echo "requires bashy: https://github.com/qiangli/bashy"; exit 127; }; bashy dag confirm-terminal
+
 # The canonical "behaves like real Bash 5.3" oracle: the same script table is run by the interpreter and by a dockerized Bash, and outputs/exit codes are diffed.
 confirm: FORCE
 	@command -v bashy >/dev/null || { echo "requires bashy: https://github.com/qiangli/bashy"; exit 127; }; bashy dag confirm

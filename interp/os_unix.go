@@ -547,6 +547,11 @@ func (j *foregroundJobTTY) setForeground(pgrp int) error {
 func waitExecCmd(ctx context.Context, cmd *exec.Cmd) (err error, user, sys time.Duration) {
 	bg, _ := ctx.Value(bgProcCtxKey{}).(*bgProc)
 	if bg == nil || !bg.jobControl {
+		if bg == nil && cmd.SysProcAttr != nil && cmd.SysProcAttr.Foreground {
+			if sig := waitForegroundStop(ctx, cmd); sig != 0 {
+				return ExitStatus(128 + sig), 0, 0
+			}
+		}
 		err = cmd.Wait()
 		user, sys = processStateCPUTimes(cmd.ProcessState)
 		return err, user, sys

@@ -92,14 +92,24 @@ Effects: read, write
 /bin/bash ./scripts/bashpp-race-gate.sh
 ```
 
+### confirm-terminal
+Compare job control in the checkout's CLI and GNU Bash 5.3 on the same PTY
+cases. Requires a native GNU Bash 5.3 on PATH and a working PTY.
+Effects: read, write, exec, net
+
+```bash
+GOWORK=off CGO_ENABLED=0 go test -mod=readonly -tags confirmpty -count=1 -v -run '^TestForegroundConfirm$' ./interp
+```
+
 ### confirm
+Requires: confirm-terminal
 The canonical "behaves like real Bash 5.3" oracle: the same script table is run
 by the interpreter and by a dockerized Bash, and outputs/exit codes are diffed. Needs
 Docker + `mvdan.cc/dockexec`.
 Effects: read, net
 
 ```bash
-CGO_ENABLED=0 go test -run TestRunnerRunConfirm -exec 'dockexec bash:5.3' ./interp
+GOWORK=off CGO_ENABLED=0 go test -tags confirmpty -count=1 -run TestRunnerRunConfirm -exec 'dockexec bash:5.3' ./interp
 ```
 
 ### vet

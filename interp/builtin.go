@@ -696,6 +696,9 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 	case "false":
 		exit.code = 1
 	case "exit":
+		if r.WarnStoppedJobsOnExit() {
+			return exitStatus{code: 1, warnedStoppedJobs: true}
+		}
 		if len(args) >= 1 && args[0] == "--" {
 			args = args[1:]
 		}
@@ -5320,6 +5323,14 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 			return failf(1, "fg: %v\n", err)
 		}
 		sigCont, _ := signalByName("CONT")
+		if bg.foregroundStop != nil {
+			// Discard any earlier stop observed while this job was in the background.
+			select {
+			case <-bg.foregroundStop:
+			default:
+			}
+			bg.setState(jobRunning)
+		}
 		if err := sendSignal(foregroundContinuePid(bg), sigCont); err != nil {
 			_ = tty.restore()
 			if jobDone(bg) {
@@ -5329,10 +5340,18 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 			}
 			return failf(1, "fg: job %d: %v\n", bg.jobID, err)
 		}
-		bg.ignoreNextContinue.Store(0)
-		bg.ignoreNextStop.Store(1)
-		bg.setState(jobRunning)
+		if bg.foregroundStop == nil {
+			bg.ignoreNextContinue.Store(0)
+			bg.ignoreNextStop.Store(1)
+			bg.setState(jobRunning)
+		}
 		select {
+		case code := <-bg.foregroundStop:
+			if err := tty.restore(); err != nil {
+				return failf(1, "fg: restore controlling terminal: %v\n", err)
+			}
+			exit.code = code
+			return exit
 		case <-bg.done:
 		case <-ctx.Done():
 			_ = tty.restore()
@@ -6017,6 +6036,23 @@ func (r *Runner) jsonOut(v any) exitStatus {
 	r.out(string(buf))
 	r.out("\n")
 	return exitStatus{}
+}
+
+// WarnStoppedJobsOnExit handles the shared interactive exit and Ctrl-D
+// warning. A true result means the caller should return to the prompt.
+// EOF keeps the last status, while the exit builtin reports failure.
+func (r *Runner) WarnStoppedJobsOnExit() bool {
+	if !r.interactiveShell || r.subshellLevel != 0 || !r.monitorActive() || r.lastExit.warnedStoppedJobs {
+		return false
+	}
+	for _, bg := range r.realJobs() {
+		if jobStoppedState(bg) {
+			r.errf("There are stopped jobs.\n")
+			r.lastExit.warnedStoppedJobs = true
+			return true
+		}
+	}
+	return false
 }
 
 // realJobs returns the background jobs eligible for the `jobs` list and
