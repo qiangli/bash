@@ -36,6 +36,31 @@ func OpenCheck(f OpenCheckFunc) RunnerOption {
 	}
 }
 
+// ExecCheckFunc decides whether nohup or setsid may start args. Those two
+// builtins start the program themselves, past every [ExecHandlers] middleware.
+type ExecCheckFunc func(ctx context.Context, args []string) error
+
+// ExecCheck installs f. See [ExecCheckFunc].
+func ExecCheck(f ExecCheckFunc) RunnerOption {
+	return func(r *Runner) error {
+		r.execCheck = f
+		return nil
+	}
+}
+
+// checkDetached applies [ExecCheck] and reports a refusal and its status.
+func (r *Runner) checkDetached(ctx context.Context, label string, args []string) (exitStatus, bool) {
+	if r.execCheck == nil {
+		return exitStatus{}, true
+	}
+	err := r.execCheck(r.handlerCtx(ctx, handlerKindExec, todoPos), args)
+	if err == nil {
+		return exitStatus{}, true
+	}
+	r.errf("%s: %v\n", label, err)
+	return exitStatus{code: redirErrorStatus(err)}, false
+}
+
 // NativeCheckFunc decides whether a Bash# script may use an imported Go
 // package member; name is IMPORT/PATH.Member. It runs before the call.
 type NativeCheckFunc func(ctx context.Context, name string) error

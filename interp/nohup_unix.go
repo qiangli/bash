@@ -69,7 +69,7 @@ func (r *Runner) runNohup(ctx context.Context, args []string) exitStatus {
 	var nohupOut *os.File
 	stdoutIsTTY := isTTYWriter(origStdout)
 	if stdoutIsTTY {
-		f, path, err := openNohupOut(r)
+		f, path, err := openNohupOut(ctx, r)
 		if err != nil {
 			r.errf("nohup: %v\n", err)
 			exit.code = 125
@@ -96,8 +96,11 @@ func (r *Runner) runNohup(ctx context.Context, args []string) exitStatus {
 
 // openNohupOut opens ./nohup.out append-mode 0600 in cwd, falling back to
 // $HOME/nohup.out if cwd isn't writable.
-func openNohupOut(r *Runner) (*os.File, string, error) {
+func openNohupOut(ctx context.Context, r *Runner) (*os.File, string, error) {
 	path := filepath.Join(r.Dir, "nohup.out")
+	if err := r.checkOpen(ctx, path, writeFileFlags|os.O_APPEND, false); err != nil {
+		return nil, "", err
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err == nil {
 		return f, path, nil

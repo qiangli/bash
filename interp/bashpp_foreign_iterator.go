@@ -38,6 +38,9 @@ func (r *Runner) bashPPRangeForeignIterator(ctx context.Context, rng *syntax.Bas
 	if !ok {
 		return false
 	}
+	if !r.foreignIterationAllowed(ctx, "iterator "+iterator.name) {
+		return true
+	}
 	iterator.mu.Lock()
 	used := iterator.used
 	iterator.used = true
@@ -56,9 +59,6 @@ func (r *Runner) bashPPRangeForeignIterator(ctx context.Context, rng *syntax.Bas
 		return true
 	}
 	stdout, stderr := r.bashPPWriter(r.stdout), r.bashPPWriter(r.stderr)
-	if !r.foreignIterationAllowed(ctx, "iterator "+iterator.name) {
-		return true
-	}
 	process, err := StartForeignIterator(ctx, iterator.module, iterator.name, iterator.args, stdout, stderr)
 	if err != nil {
 		r.errf("foreign iterator: %v\n", err)

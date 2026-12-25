@@ -415,9 +415,10 @@ type Runner struct {
 	// openHandler is a function responsible for opening files. It must not be nil.
 	openHandler OpenHandlerFunc
 	// openCheck, nativeCheck and carryContext: see context_check.go.
-	openCheck   OpenCheckFunc
-	nativeCheck NativeCheckFunc
+	openCheck    OpenCheckFunc
+	nativeCheck  NativeCheckFunc
 	carryContext func(set, fire context.Context) context.Context
+	execCheck    ExecCheckFunc
 	// trapSetCtx is the context each trap was set in, kept only with
 	// carryContext and guarded by sigMu like trapCallbacks.
 	trapSetCtx map[string]context.Context
@@ -3249,6 +3250,7 @@ func (r *Runner) Reset() {
 		openCheck:          r.openCheck,
 		nativeCheck:        r.nativeCheck,
 		carryContext:        r.carryContext,
+		execCheck: r.execCheck,
 		bashPPCustomOpen:   r.bashPPCustomOpen,
 		readDirHandler:     r.readDirHandler,
 		statHandler:        r.statHandler,
@@ -4033,6 +4035,7 @@ func (r *Runner) subshellWithBashPPCapture(background bool, capture map[*bashPPC
 		openCheck:            r.openCheck,
 		nativeCheck:          r.nativeCheck,
 		carryContext:          r.carryContext,
+		execCheck: r.execCheck,
 		bashPPCustomOpen:     r.bashPPCustomOpen,
 		bashPPProcs:          r.bashPPProcs,
 		readDirHandler:       r.readDirHandler,

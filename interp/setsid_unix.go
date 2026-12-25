@@ -56,7 +56,10 @@ parseFlags:
 // the caller (the nohup builtin) may have already replaced with a /dev/null
 // reader and a nohup.out writer respectively.
 func runDetachedExec(ctx context.Context, r *Runner, label string, args []string, foreground bool) exitStatus {
-	var exit exitStatus
+	exit, ok := r.checkDetached(ctx, label, args)
+	if !ok {
+		return exit
+	}
 	path, err := LookPathDir(r.Dir, r.writeEnv, args[0])
 	if err != nil {
 		r.errf("%s: %v\n", label, err)
