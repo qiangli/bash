@@ -371,6 +371,12 @@ func (r *Runner) setTrapCallback(name, callback string) {
 	delete(r.asyncDefaultIgnored, name)
 	delete(r.asyncDefaultReset, name)
 	r.trapCallbacks[name] = callback
+	if r.trapContext != nil {
+		if r.trapSetCtx == nil {
+			r.trapSetCtx = make(map[string]context.Context)
+		}
+		r.trapSetCtx[name] = r.ectx
+	}
 	r.sigMu.Unlock()
 }
 
@@ -384,6 +390,7 @@ func (r *Runner) removeTrapCallback(name string) {
 	}
 	delete(r.asyncDefaultIgnored, name)
 	delete(r.trapCallbacks, name)
+	delete(r.trapSetCtx, name)
 	r.sigMu.Unlock()
 }
 
@@ -1144,6 +1151,10 @@ func (r *Runner) runSignalTrap(ctx context.Context, callback, name string) {
 	savedAgentic := r.bashPPAgentic
 	r.bashPPAgentic = false
 	defer func() { r.bashPPAgentic = savedAgentic }()
+	ctx = r.trapFireContext(ctx, name)
+	savedCtx := r.ectx
+	r.ectx = ctx
+	defer func() { r.ectx = savedCtx }()
 	wasHandling := r.handlingTrap
 	r.handlingTrap = true
 	defer func() { r.handlingTrap = wasHandling }()

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	mathrand "math/rand/v2"
 	"os"
 	"reflect"
@@ -599,6 +600,10 @@ func (r *Runner) bashPPDeadlockIfNoTasks(ctx context.Context) bool {
 // custom handlers: the OpenHandler contract does not promise cancellation or
 // honor O_NONBLOCK, so invoking one could strand the structured File join.
 func (r *Runner) bashPPTaskOpen(ctx context.Context, path string, flags int, mode os.FileMode, print, requireRegular bool) (io.ReadWriteCloser, error) {
+	if err := r.checkOpen(ctx, path, flags, print); err != nil {
+		return nil, err
+	}
+	ctx = context.WithValue(ctx, openCheckedKey{}, true)
 	// The owner retains virtual stdin; the host pseudo-path can name a
 	// different pipe. Custom open handlers retain their existing boundary.
 	if !r.inBashPPTask() && path == "/dev/stdin" && flags&3 == os.O_RDONLY && r.stdin != nil {
@@ -994,6 +999,7 @@ func (r *Runner) bashPPTaskSnapshot(ordinal uint64, shared map[*bashPPCell]bool)
 	// Tasks inherit every trap as a private snapshot, independent of the
 	// errtrace/functrace inheritance rules used by actual shell subshells.
 	child.trapCallbacks = cloneStringMap(r.trapCallbacks)
+	child.trapSetCtx = maps.Clone(r.trapSetCtx)
 	child.inheritedExitTrap = false
 	if child.trapCallbacks["ERR"] != "" {
 		if child.noOpSetState == nil {

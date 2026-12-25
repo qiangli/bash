@@ -780,6 +780,11 @@ func (r *Runner) bashPPShortDeclImported(ctx context.Context, d *syntax.BashPPSh
 		for i, part := range d.Call.Fun {
 			req.Selector[i] = part.Value
 		}
+		if denied := r.checkNative(ctx, req, strings.Join(req.Selector, ".")); denied != nil {
+			r.errf("%s%v\n", r.bashErrPrefix(r.curStmtPos), denied)
+			r.exit = exitStatus{code: redirErrorStatus(denied)}
+			return true
+		}
 		req.Args = make([]string, len(d.Call.Args))
 		for i, arg := range d.Call.Args {
 			req.Args[i] = r.bashPPMixedImportArg(arg)

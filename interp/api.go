@@ -414,6 +414,13 @@ type Runner struct {
 
 	// openHandler is a function responsible for opening files. It must not be nil.
 	openHandler OpenHandlerFunc
+	// openCheck, nativeCheck and trapContext: see context_check.go.
+	openCheck   OpenCheckFunc
+	nativeCheck NativeCheckFunc
+	trapContext func(set, fire context.Context) context.Context
+	// trapSetCtx is the context each trap was set in, kept only with
+	// trapContext and guarded by sigMu like trapCallbacks.
+	trapSetCtx map[string]context.Context
 	// dryRunOpenHandler overrides openHandler only while dryrun is on.
 	dryRunOpenHandler OpenHandlerFunc
 
@@ -3239,6 +3246,9 @@ func (r *Runner) Reset() {
 		bareExecHandler:    r.bareExecHandler,
 		openHandler:        r.openHandler,
 		dryRunOpenHandler:  r.dryRunOpenHandler,
+		openCheck:          r.openCheck,
+		nativeCheck:        r.nativeCheck,
+		trapContext:        r.trapContext,
 		bashPPCustomOpen:   r.bashPPCustomOpen,
 		readDirHandler:     r.readDirHandler,
 		statHandler:        r.statHandler,
@@ -4020,6 +4030,9 @@ func (r *Runner) subshellWithBashPPCapture(background bool, capture map[*bashPPC
 		origDryRunOpt:        r.origDryRunOpt,
 		openHandler:          r.openHandler,
 		dryRunOpenHandler:    r.dryRunOpenHandler,
+		openCheck:            r.openCheck,
+		nativeCheck:          r.nativeCheck,
+		trapContext:          r.trapContext,
 		bashPPCustomOpen:     r.bashPPCustomOpen,
 		bashPPProcs:          r.bashPPProcs,
 		readDirHandler:       r.readDirHandler,
@@ -4239,6 +4252,7 @@ func (r *Runner) subshellWithBashPPCapture(background bool, capture map[*bashPPC
 	r2.Vars = make(map[string]expand.Variable)
 	r2.alias = maps.Clone(r.alias)
 	r2.trapCallbacks = maps.Clone(r.trapCallbacks)
+	r2.trapSetCtx = maps.Clone(r.trapSetCtx)
 	r2.asyncDefaultIgnored = maps.Clone(r.asyncDefaultIgnored)
 	r2.asyncDefaultReset = maps.Clone(r.asyncDefaultReset)
 	r2.inheritedExitTrap = r.trapCallbacks["EXIT"] != ""

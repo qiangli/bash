@@ -77,6 +77,9 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 			}
 		},
 		CmdSubst: func(w io.Writer, cs *syntax.CmdSubst) error {
+			// The context of the command being expanded, not of the run: a
+			// decorator narrows it for the call it wraps.
+			ctx := r.ectx
 			r.yieldAsyncLaunch()
 			r.lastExpandCmdSubst = true
 			switch len(cs.Stmts) {
@@ -248,6 +251,7 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 			return nil
 		},
 		ProcSubst: func(ps *syntax.ProcSubst) (string, error) {
+			ctx := r.ectx
 			if len(ps.Stmts) == 0 { // nothing to do
 				return os.DevNull, nil
 			}
@@ -5581,7 +5585,7 @@ func (r *Runner) stmtSyncGeneral(ctx context.Context, st *syntax.Stmt) {
 		for _, rd := range st.Redirs {
 			cls, err := r.redir(ctx, rd)
 			if err != nil {
-				r.exit.code = 1
+				r.exit.code = redirErrorStatus(err)
 				// POSIX mode: a redirection error on a special builtin
 				// (`exec 9<nosuchfile`, …) exits a non-interactive shell,
 				// even on the left side of || or &&.
@@ -5826,7 +5830,7 @@ func (r *Runner) checkFuncDeclRedirs(ctx context.Context, body *syntax.Stmt) boo
 	for _, rd := range body.Redirs {
 		cls, err := r.redir(ctx, rd)
 		if err != nil {
-			r.exit.code = 1
+			r.exit.code = redirErrorStatus(err)
 			return false
 		}
 		if cls != nil {
@@ -9087,6 +9091,11 @@ func (r *Runner) trapCallback(ctx context.Context, callback, name string) uint8 
 		}
 	}()
 
+	ctx = r.trapFireContext(ctx, trapConditionName(name))
+	savedCtx := r.ectx
+	r.ectx = ctx
+	defer func() { r.ectx = savedCtx }()
+
 	p := syntax.NewParser()
 	// The action is re-parsed on every invocation, so the trap text is
 	// re-evaluated against the alias and variable state in effect each time
@@ -10859,7 +10868,7 @@ func (r *Runner) applyLateRedirs(ctx context.Context, fields []string) bool {
 	for _, rd := range redirs {
 		cls, err := r.redir(ctx, rd)
 		if err != nil {
-			r.exit.code = 1
+			r.exit.code = redirErrorStatus(err)
 			if r.opts[optPosix] && len(fields) > 0 && isPosixSpecialBuiltin(fields[0]) {
 				r.exit.exiting = true
 			}
@@ -12019,6 +12028,9 @@ func (r *Runner) customOpenActive() bool {
 }
 
 func (r *Runner) open(ctx context.Context, path string, flags int, mode os.FileMode, print bool) (io.ReadWriteCloser, error) {
+	if err := r.checkOpen(ctx, path, flags, print); err != nil {
+		return nil, err
+	}
 	if bg := r.asyncProc; bg != nil && bg.launchYield != nil && r.openMayBlock(ctx, path) {
 		r.yieldAsyncLaunch()
 	}

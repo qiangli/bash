@@ -108,6 +108,11 @@ func (r *Runner) bashPPNativeExitStatus(err error) bool {
 // bashPPNativeRequest issues one bridge request and converts a self-terminated
 // dependency process into the program's exit status.
 func (r *Runner) bashPPNativeRequest(ctx context.Context, req bashPPEvalRequest, q bashPPBridgeRequest) ([]bashPPBridgeValue, error) {
+	if q.Receiver == nil {
+		if err := r.checkNative(ctx, req, q.Selector); err != nil {
+			return nil, err
+		}
+	}
 	if q.Op == "member" && q.Receiver != nil && req.Bridge != nil {
 		// A scalar field of the program's heap oracle reads the heap its
 		// objects live on; see bashpp_s374_bytes.go.

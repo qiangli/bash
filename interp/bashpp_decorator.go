@@ -508,7 +508,11 @@ func (c *bashPPDecoratorChain) next(ctx context.Context) {
 	c.depth++
 	advised := c.call.Advised
 	c.ctxs = append(c.ctxs, ctx)
+	// Expansions run commands too: $(...) and <(...) follow this context.
+	savedCtx := r.ectx
+	r.ectx = ctx
 	defer func() {
+		r.ectx = savedCtx
 		c.depth = depth
 		// A rung that ran Next under its own derived context (a timeout
 		// decorator) owns that context's cancellation: when the runner went

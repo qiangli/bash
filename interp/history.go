@@ -1989,7 +1989,11 @@ parseOpts:
 		}
 		path := r.absPath(filename)
 		var err error
+		if aFlag || wFlag {
+			err = r.checkOpen(r.ectx, path, writeFileFlags, false)
+		}
 		switch {
+		case err != nil:
 		case aFlag:
 			if h.linesThisSession > 0 {
 				n := min(h.linesThisSession, len(h.list))
@@ -2028,7 +2032,7 @@ parseOpts:
 		if err != nil {
 			h.mu.Unlock()
 			unlocked = true
-			return failf(1, "history: %s: %v\n", filename, err)
+			return failf(redirErrorStatus(err), "history: %s: %v\n", filename, err)
 		}
 		return exit
 	case cFlag:

@@ -2798,6 +2798,11 @@ func (r *Runner) bashPPEvalSelector(ctx context.Context, c *syntax.BashPPCall, v
 		for i, lit := range c.Fun {
 			req.Selector[i] = lit.Value
 		}
+		if denied := r.checkNative(ctx, req, strings.Join(req.Selector, ".")); denied != nil {
+			r.errf("%s%v\n", r.bashErrPrefix(r.curStmtPos), denied)
+			r.exit = exitStatus{code: redirErrorStatus(denied)}
+			return
+		}
 		if values != nil {
 			req.Args = make([]string, len(values))
 			for i, value := range values {
