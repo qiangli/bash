@@ -644,6 +644,10 @@ func (r *Runner) bashPPLookupFunc(c *syntax.BashPPCall) (*bashPPFunc, bool) {
 					middle = c.Fun[1 : len(c.Fun)-1]
 				}
 				for _, part := range middle {
+					if err := foreignCodeDenied(r.ectx, "attribute "+part.Value); err != nil {
+						r.exit.fatal(err)
+						return nil, false
+					}
 					result, err := handle.GetAttr(r.ectx, part.Value)
 					if err != nil {
 						r.exit.fatal(err)

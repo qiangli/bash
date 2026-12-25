@@ -26,10 +26,8 @@ func (r *Runner) bashPPPythonValue(expr syntax.BashPPExpr) (any, bool, error) {
 			// `mod.attr` on a direct import reads the module attribute,
 			// unless a local value shadows the alias.
 			if module := r.bashPPImportModule(id.Name.Value); module != nil && (r.bashPPScope == nil || r.bashPPScope.lookup(id.Name.Value) == nil) {
-				if ForeignEffectGate != nil {
-					if err := ForeignEffectGate(r.ectx, id.Name.Value+"."+x.Sel.Value, nil); err != nil {
-						return nil, true, err
-					}
+				if err := foreignCodeDenied(r.ectx, id.Name.Value+"."+x.Sel.Value); err != nil {
+					return nil, true, err
 				}
 				result, err := module.Attr(r.ectx, x.Sel.Value)
 				if result.Stdout != "" {
@@ -48,6 +46,9 @@ func (r *Runner) bashPPPythonValue(expr syntax.BashPPExpr) (any, bool, error) {
 		handle, ok := base.(*polyglot.Handle)
 		if !ok {
 			return nil, true, fmt.Errorf("Python selector parent is not an object")
+		}
+		if err := foreignCodeDenied(r.ectx, "attribute "+x.Sel.Value); err != nil {
+			return nil, true, err
 		}
 		result, err := handle.GetAttr(r.ectx, x.Sel.Value)
 		if result.Stdout != "" {

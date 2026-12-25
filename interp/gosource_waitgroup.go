@@ -176,6 +176,7 @@ func (r *Runner) goSourceWaitGroupLaunch(ctx context.Context, wg bashPPBridgeVal
 	}
 	child.bashPPTaskState = state
 	taskCtx := r.taskContext(ctx, c.ctx)
+	child.fillExpandConfig(taskCtx)
 	// Add happens in the launcher and before the task exists, so `Go` still
 	// happens-before any later `Wait`, and the counter can never be observed
 	// at zero between the launch and the body starting.

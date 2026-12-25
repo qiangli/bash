@@ -749,10 +749,15 @@ func (r *Runner) bashPPForeignCommand(word string) (*polyglot.Module, string, bo
 // foreground death, 128+signal; cancellation stops the shell as it would any
 // command. See [polyglot.Module.Command].
 func (r *Runner) bashPPRunForeignCommand(ctx context.Context, pos syntax.Pos, module *polyglot.Module, word, name string, argv []string) {
-	for _, export := range module.Plan().Exports {
-		if export.Name == name && !r.bashPPForeignEffectsAllowed(ctx, &bashPPForeignFunc{module: module, export: export, qualified: word}) {
-			return
+	// An imported module lists no exports: the name alone is asked about then.
+	export := polyglot.Export{Name: name}
+	for _, e := range module.Plan().Exports {
+		if e.Name == name {
+			export = e
 		}
+	}
+	if !r.bashPPForeignEffectsAllowed(ctx, &bashPPForeignFunc{module: module, export: export, qualified: word}) {
+		return
 	}
 	// Foreign output shares the same sink locks as shell diagnostics, including
 	// iterator open/close output delivered by the background process substrate.

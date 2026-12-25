@@ -55,6 +55,27 @@ func (r *Runner) bashPPForeignEffectsAllowed(ctx context.Context, fn *bashPPFore
 	return true
 }
 
+// foreignCodeDenied asks the gate about code nobody declared effects for, where
+// it runs without a call: reading an attribute or iterating an object. An
+// object can be made outside a guarded call and used inside one.
+func foreignCodeDenied(ctx context.Context, what string) error {
+	if ForeignEffectGate == nil {
+		return nil
+	}
+	return ForeignEffectGate(ctx, what, nil)
+}
+
+// foreignIterationAllowed is foreignCodeDenied for a range statement; false
+// means the refusal is reported.
+func (r *Runner) foreignIterationAllowed(ctx context.Context, what string) bool {
+	if err := foreignCodeDenied(ctx, what); err != nil {
+		r.errf("%v\n", err)
+		r.exit.code = ForeignEffectDenied
+		return false
+	}
+	return true
+}
+
 // foreignVerbsDescribed reports whether the module's verbs come from a table
 // or a runner, where declaring no effects means there are none to govern and
 // the runner's own commands are judged as they run. Source code in a fence or

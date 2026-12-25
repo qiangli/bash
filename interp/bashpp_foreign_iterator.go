@@ -56,6 +56,9 @@ func (r *Runner) bashPPRangeForeignIterator(ctx context.Context, rng *syntax.Bas
 		return true
 	}
 	stdout, stderr := r.bashPPWriter(r.stdout), r.bashPPWriter(r.stderr)
+	if !r.foreignIterationAllowed(ctx, "iterator "+iterator.name) {
+		return true
+	}
 	process, err := StartForeignIterator(ctx, iterator.module, iterator.name, iterator.args, stdout, stderr)
 	if err != nil {
 		r.errf("foreign iterator: %v\n", err)
@@ -103,6 +106,9 @@ func (r *Runner) bashPPRangePythonHandle(ctx context.Context, rng *syntax.BashPP
 		return true
 	}
 	stdout, stderr := r.bashPPWriter(r.stdout), r.bashPPWriter(r.stderr)
+	if !r.foreignIterationAllowed(ctx, "iterating the object") {
+		return true
+	}
 	worker, initial, err := handle.OpenIterator(ctx)
 	fmt.Fprint(stdout, initial.Stdout)
 	fmt.Fprint(stderr, initial.Stderr)

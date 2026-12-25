@@ -1229,6 +1229,8 @@ func (r *Runner) bashPPGo(ctx context.Context, g *syntax.BashPPGo) {
 	}
 	child.bashPPTaskState = state
 	taskCtx := r.taskContext(ctx, c.ctx)
+	// The snapshot took the launching call's context, which may end with it.
+	child.fillExpandConfig(taskCtx)
 	if c.ctx.Err() != nil {
 		child.closeBashPPTaskResources()
 		c.done(ordinal, nil)
@@ -1261,11 +1263,6 @@ func (r *Runner) bashPPGo(ctx context.Context, g *syntax.BashPPGo) {
 		// evaluates a function value in the launching goroutine; the child
 		// runs that function rather than resolving the name again.
 		child.bashPPGoSourcePin = pin
-		if child.bashPPGoSource {
-			// Implicit expression requests use ectx too, so they must share
-			// the launched task's cancellation lifetime with its statements.
-			child.fillExpandConfig(taskCtx)
-		}
 		switch {
 		case launch != nil:
 			launch.run(taskCtx, child)
