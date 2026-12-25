@@ -11399,8 +11399,10 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string) {
 		// Shell functions inherit the RETURN trap if function tracing is on
 		// globally or on individually for this function.
 		oldReturnTrap := r.trapCallbacks["RETURN"]
+		var oldReturnCtx context.Context
 		if !frameDebugTrace {
 			delete(r.trapCallbacks, "RETURN")
+			oldReturnCtx = r.swapReturnTrapContext(nil)
 		}
 
 		// Functions run in a nested scope.
@@ -11465,6 +11467,7 @@ func (r *Runner) call(ctx context.Context, pos syntax.Pos, args []string) {
 			if r.trapCallbacks["RETURN"] == "" {
 				if oldReturnTrap != "" {
 					r.trapCallbacks["RETURN"] = oldReturnTrap
+					r.swapReturnTrapContext(oldReturnCtx)
 				}
 			}
 		}

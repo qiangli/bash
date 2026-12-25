@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -47,12 +48,13 @@ func NativeCheck(f NativeCheckFunc) RunnerOption {
 	}
 }
 
-// TrapContext installs f, which gives a trap the context it runs with: set is
-// the context `trap` was called in, fire the one the trap fires in. Without it
-// a trap runs with fire alone, so it would leave a decorated call that set it.
-func TrapContext(f func(set, fire context.Context) context.Context) RunnerOption {
+// CarryContext installs f, which gives work that outlives its call the context
+// it runs with: a trap, or a task started with go. from is the context the trap
+// was set or the task started in, to the one it runs in. Without f the work
+// runs with to alone, so it would leave the decorated call it came from.
+func CarryContext(f func(from, to context.Context) context.Context) RunnerOption {
 	return func(r *Runner) error {
-		r.trapContext = f
+		r.carryContext = f
 		return nil
 	}
 }
@@ -61,7 +63,7 @@ type openCheckedKey struct{}
 
 // checkOpen applies [OpenCheck] once per open and reports a refusal.
 func (r *Runner) checkOpen(ctx context.Context, path string, flags int, print bool) error {
-	if r.openCheck == nil || ctx.Value(openCheckedKey{}) != nil {
+	if r.openCheck == nil || ctx.Value(openCheckedKey{}) != nil || r.isOwnProcSubstPipe(path) {
 		return nil
 	}
 	err := r.openCheck(r.handlerCtx(ctx, handlerKindOpen, todoPos), path, flags)
@@ -69,6 +71,21 @@ func (r *Runner) checkOpen(ctx context.Context, path string, flags int, print bo
 		r.errf("%s%v\n", r.bashErrPrefix(r.curStmtPos), err)
 	}
 	return err
+}
+
+// isOwnProcSubstPipe reports whether path is a pipe this shell made for a
+// process substitution. The commands at its other end are judged themselves.
+// A plain file that only has such a name is a file like any other.
+func (r *Runner) isOwnProcSubstPipe(path string) bool {
+	if isProcSubstPipePath(path) {
+		return true
+	}
+	dir, name := filepath.Split(path)
+	if strings.TrimSuffix(dir, "/") != r.tempDir || !strings.HasPrefix(name, fifoNamePrefix) {
+		return false
+	}
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode()&os.ModeNamedPipe != 0
 }
 
 // redirErrorStatus is the status of a command whose redirection failed.
@@ -98,7 +115,7 @@ func (r *Runner) checkNative(ctx context.Context, req bashPPEvalRequest, selecto
 
 // trapFireContext is the context the trap for name runs with.
 func (r *Runner) trapFireContext(ctx context.Context, name string) context.Context {
-	if r.trapContext == nil {
+	if r.carryContext == nil {
 		return ctx
 	}
 	r.sigMu.Lock()
@@ -107,7 +124,35 @@ func (r *Runner) trapFireContext(ctx context.Context, name string) context.Conte
 	if set == nil {
 		return ctx
 	}
-	return r.trapContext(set, ctx)
+	return r.carryContext(set, ctx)
+}
+
+// taskContext is the context of a task started under from and owned by group.
+func (r *Runner) taskContext(from, group context.Context) context.Context {
+	if r.carryContext == nil {
+		return group
+	}
+	return r.carryContext(from, group)
+}
+
+// swapReturnTrapContext replaces the context kept for the RETURN trap and
+// returns the old one, for the callers that set the trap itself aside.
+func (r *Runner) swapReturnTrapContext(ctx context.Context) context.Context {
+	if r.carryContext == nil {
+		return nil
+	}
+	r.sigMu.Lock()
+	defer r.sigMu.Unlock()
+	old := r.trapSetCtx["RETURN"]
+	if ctx == nil {
+		delete(r.trapSetCtx, "RETURN")
+	} else {
+		if r.trapSetCtx == nil {
+			r.trapSetCtx = make(map[string]context.Context)
+		}
+		r.trapSetCtx["RETURN"] = ctx
+	}
+	return old
 }
 
 // trapConditionName maps trapCallback's lower-case names to trapCallbacks keys.

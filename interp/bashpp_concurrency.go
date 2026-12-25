@@ -1228,6 +1228,7 @@ func (r *Runner) bashPPGo(ctx context.Context, g *syntax.BashPPGo) {
 		pin = child.goSourceCopyTaskMethodPin(pin, shared)
 	}
 	child.bashPPTaskState = state
+	taskCtx := r.taskContext(ctx, c.ctx)
 	if c.ctx.Err() != nil {
 		child.closeBashPPTaskResources()
 		c.done(ordinal, nil)
@@ -1248,7 +1249,7 @@ func (r *Runner) bashPPGo(ctx context.Context, g *syntax.BashPPGo) {
 						failure = &bashPPTaskFailure{ordinal: ordinal, code: 2, text: fmt.Sprintf("EXIT trap panic: %v", x)}
 					}
 				}()
-				child.trapCallback(context.WithoutCancel(c.ctx), child.trapCallbacks["EXIT"], "exit")
+				child.trapCallback(context.WithoutCancel(taskCtx), child.trapCallbacks["EXIT"], "exit")
 			}()
 			child.closeBashPPTaskResources()
 			c.done(ordinal, failure)
@@ -1263,23 +1264,23 @@ func (r *Runner) bashPPGo(ctx context.Context, g *syntax.BashPPGo) {
 		if child.bashPPGoSource {
 			// Implicit expression requests use ectx too, so they must share
 			// the launched task's cancellation lifetime with its statements.
-			child.fillExpandConfig(c.ctx)
+			child.fillExpandConfig(taskCtx)
 		}
 		switch {
 		case launch != nil:
-			launch.run(c.ctx, child)
+			launch.run(taskCtx, child)
 		case prepared != nil:
-			child.goSourceInvokeTaskArguments(c.ctx, call, prepared)
+			child.goSourceInvokeTaskArguments(taskCtx, call, prepared)
 		default:
-			child.bashPPCall(c.ctx, call)
+			child.bashPPCall(taskCtx, call)
 		}
 		code := child.exit.code
-		canceled := bashPPTaskRunCanceled(c.ctx, child)
+		canceled := bashPPTaskRunCanceled(taskCtx, child)
 		if canceled {
 			return
 		}
 		if code != 0 && child.trapCallbacks["ERR"] != "" {
-			child.trapCallback(c.ctx, child.trapCallbacks["ERR"], "error")
+			child.trapCallback(taskCtx, child.trapCallbacks["ERR"], "error")
 		}
 		if code != 0 {
 			text := fmt.Sprintf("exit status %d", code)

@@ -371,7 +371,7 @@ func (r *Runner) setTrapCallback(name, callback string) {
 	delete(r.asyncDefaultIgnored, name)
 	delete(r.asyncDefaultReset, name)
 	r.trapCallbacks[name] = callback
-	if r.trapContext != nil {
+	if r.carryContext != nil {
 		if r.trapSetCtx == nil {
 			r.trapSetCtx = make(map[string]context.Context)
 		}

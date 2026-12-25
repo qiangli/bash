@@ -74,7 +74,7 @@ func TestDecoratorContextGovernsWholeCall(t *testing.T) {
 						}
 						return nil
 					}),
-					interp.TrapContext(func(set, fire context.Context) context.Context {
+					interp.CarryContext(func(set, fire context.Context) context.Context {
 						if set.Value(narrowKey{}) != nil {
 							return context.WithValue(fire, narrowKey{}, true)
 						}

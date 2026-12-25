@@ -175,6 +175,7 @@ func (r *Runner) goSourceWaitGroupLaunch(ctx context.Context, wg bashPPBridgeVal
 		return
 	}
 	child.bashPPTaskState = state
+	taskCtx := r.taskContext(ctx, c.ctx)
 	// Add happens in the launcher and before the task exists, so `Go` still
 	// happens-before any later `Wait`, and the counter can never be observed
 	// at zero between the launch and the body starting.
@@ -213,10 +214,10 @@ func (r *Runner) goSourceWaitGroupLaunch(ctx context.Context, wg bashPPBridgeVal
 						failure = &bashPPTaskFailure{ordinal: ordinal, code: 2, text: fmt.Sprintf("EXIT trap panic: %v", x)}
 					}
 				}()
-				child.trapCallback(context.WithoutCancel(c.ctx), child.trapCallbacks["EXIT"], "exit")
+				child.trapCallback(context.WithoutCancel(taskCtx), child.trapCallbacks["EXIT"], "exit")
 			}()
 			if owed {
-				if err := child.goSourceWaitGroupCount(context.WithoutCancel(c.ctx), wg, "Done"); err != nil && failure == nil {
+				if err := child.goSourceWaitGroupCount(context.WithoutCancel(taskCtx), wg, "Done"); err != nil && failure == nil {
 					failure = &bashPPTaskFailure{ordinal: ordinal, code: 2, text: fmt.Sprintf("sync.WaitGroup.Done: %v", err)}
 				}
 			}
@@ -229,7 +230,7 @@ func (r *Runner) goSourceWaitGroupLaunch(ctx context.Context, wg bashPPBridgeVal
 		// The callee was resolved once, in the parent; the child runs that
 		// exact function through its own cloned registry.
 		child.bashPPGoSourcePin = pin
-		child.goSourceWaitGroupInvoke(c.ctx, spawn)
+		child.goSourceWaitGroupInvoke(taskCtx, spawn)
 		if child.bashPPPanicking() {
 			// The body left panicking and nothing recovered it. Go's WaitGroup
 			// re-panics rather than releasing the counter, so neither does this.
@@ -241,7 +242,7 @@ func (r *Runner) goSourceWaitGroupLaunch(ctx context.Context, wg bashPPBridgeVal
 			return
 		}
 		if code != 0 && child.trapCallbacks["ERR"] != "" {
-			child.trapCallback(c.ctx, child.trapCallbacks["ERR"], "error")
+			child.trapCallback(taskCtx, child.trapCallbacks["ERR"], "error")
 		}
 		if code != 0 {
 			failure = &bashPPTaskFailure{ordinal: ordinal, code: code, text: fmt.Sprintf("exit status %d", code)}

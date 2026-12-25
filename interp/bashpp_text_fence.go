@@ -26,9 +26,9 @@ import (
 // builtins may serve as runners.
 var FenceRunnerRegistered func(name string) bool
 
-// ForeignEffectGate, when set, is asked before a foreign export that
-// declares effects runs — a text verb, a runner method — with the call's
-// context and the declared atoms. A non-nil error denies the call before it
+// ForeignEffectGate, when set, is asked before a foreign export runs, with the
+// call's context and the declared atoms: those of a text verb or a runner
+// method, none for source code, whose effects nobody declared. A non-nil error denies the call before it
 // runs: the message is the diagnostic and the status is 126, the boundary
 // denial `@effects` yields under a `@guard` it exceeds. nil — a standalone
 // engine — enforces no cap.
@@ -44,7 +44,7 @@ func (r *Runner) bashPPForeignEffectsAllowed(ctx context.Context, fn *bashPPFore
 		r.bashPPAgenticCallError(r.curStmtPos, fn.qualified)
 		return false
 	}
-	if len(fn.export.Effects) == 0 || ForeignEffectGate == nil {
+	if ForeignEffectGate == nil || len(fn.export.Effects) == 0 && foreignVerbsDescribed(fn.module) {
 		return true
 	}
 	if err := ForeignEffectGate(ctx, fn.qualified, fn.export.Effects); err != nil {
@@ -53,6 +53,19 @@ func (r *Runner) bashPPForeignEffectsAllowed(ctx context.Context, fn *bashPPFore
 		return false
 	}
 	return true
+}
+
+// foreignVerbsDescribed reports whether the module's verbs come from a table
+// or a runner, where declaring no effects means there are none to govern and
+// the runner's own commands are judged as they run. Source code in a fence or
+// an import has no such table: what it does is unknown.
+func foreignVerbsDescribed(module *polyglot.Module) bool {
+	if module == nil {
+		return false
+	}
+	plan := module.Plan()
+	language, ok := polyglot.LookupLanguage(plan.Language)
+	return plan.Runner != "" || ok && language.Text
 }
 
 // foreignZeroResults is what a denied call binds: the zero value of each
