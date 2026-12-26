@@ -61,6 +61,17 @@ func (r *Runner) checkDetached(ctx context.Context, label string, args []string)
 	return exitStatus{code: redirErrorStatus(err)}, false
 }
 
+// ChildEnv is the environment a program started here would get, exported
+// functions included (BASH_FUNC_*). A handler or check that judges a program
+// needs it: PATH decides which file a name starts, and some names decide what
+// a shell runs before its script.
+func (hc HandlerContext) ChildEnv() []string {
+	if hc.runner == nil {
+		return nil
+	}
+	return hc.runner.execEnvWithFuncs()
+}
+
 // NativeCheckFunc decides whether a Bash# script may use an imported Go
 // package member; name is IMPORT/PATH.Member. It runs before the call.
 type NativeCheckFunc func(ctx context.Context, name string) error
