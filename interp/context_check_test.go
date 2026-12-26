@@ -41,7 +41,7 @@ func TestDecoratorContextGovernsWholeCall(t *testing.T) {
 		{"command in substitution", "x=$(probe)", ""},
 		{"nested substitution", "x=$( ( y=$(probe) ) )", ""},
 		{"funsub", "x=${ probe; }", ""},
-		{"process substitution", "cat <(probe) >/dev/null; wait", ""},
+		{"process substitution", "read x < <(probe); wait", ""}, // read, not cat: a bare Windows has no cat, and a pipe nobody opens is waited for
 		{"here-document", "cat <<E\n$(probe)\nE", ""},
 		{"array", "a=( $(probe) )", ""},
 		{"test", `[[ -z "$(probe)" ]]`, ""},
