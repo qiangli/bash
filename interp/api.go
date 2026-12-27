@@ -133,6 +133,13 @@ type Runner struct {
 	// decorators executing right now, for cycle detection.
 	bashPPDecoratedFuncs   map[string]*bashPPDecorated
 	bashPPNativeDecorators map[string]DecoratorFunc
+	bashPPCodeDecorators   map[string]bool
+	// bashPPHeld counts the decorated bodies this shell is in: what is around
+	// them has work left, so exec does not replace the shell there.
+	bashPPHeld      int
+	bashPPFailedNow bool // the last decorated command failed after its body
+	execKeepsShell  func() bool
+	onBackground    BackgroundFunc
 	bashPPAdvice           AdviceFunc
 	bashPPDecoratorChains  map[*bashPPCell]*bashPPDecoratorChain
 	bashPPDecoratorStack   []string
@@ -3322,6 +3329,9 @@ func (r *Runner) Reset() {
 		bashPPAgenticFuncs:     r.bashPPAgenticFuncs,
 		bashPPDecoratedFuncs:   r.bashPPDecoratedFuncs,
 		bashPPNativeDecorators: r.bashPPNativeDecorators,
+		bashPPCodeDecorators:   r.bashPPCodeDecorators,
+		execKeepsShell:         r.execKeepsShell,
+		onBackground:           r.onBackground,
 		bashPPAdvice:           r.bashPPAdvice,
 		bashPPPredeclaredCall:  r.bashPPPredeclaredCall,
 		funcSources:            r.funcSources,
@@ -4166,6 +4176,9 @@ func (r *Runner) subshellWithBashPPCapture(background bool, capture map[*bashPPC
 	// per-run state: without them a decorated call in ( … ), a pipeline stage
 	// or $( … ) fails with BASHPP-EDECO-UNDEF.
 	r2.bashPPNativeDecorators = r.bashPPNativeDecorators
+	r2.bashPPCodeDecorators = r.bashPPCodeDecorators
+	r2.execKeepsShell = r.execKeepsShell
+	r2.onBackground = r.onBackground
 	r2.bashPPAdvice = r.bashPPAdvice
 	// A chain in flight belongs to the parent's frames; a subshell that
 	// calls Next on an inherited Call gets the outside-a-chain diagnostic.

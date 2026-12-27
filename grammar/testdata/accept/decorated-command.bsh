@@ -1,0 +1,6 @@
+@guard("read")
+echo done
+
+@ensure("test -s out"); sort in |
+  uniq > out
+echo after

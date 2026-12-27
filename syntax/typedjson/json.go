@@ -295,6 +295,7 @@ var nodeByName = map[string]reflect.Type{
 	"BashPPImportSpec":     reflect.TypeFor[syntax.BashPPImportSpec](),
 	"BashPPFuncDecl":       reflect.TypeFor[syntax.BashPPFuncDecl](),
 	"BashPPDecorator":      reflect.TypeFor[syntax.BashPPDecorator](),
+	"BashPPDecorated":      reflect.TypeFor[syntax.BashPPDecorated](),
 	"BashPPAgenticBlock":   reflect.TypeFor[syntax.BashPPAgenticBlock](),
 	"BashPPReceiver":       reflect.TypeFor[syntax.BashPPReceiver](),
 	"BashPPFuncLit":        reflect.TypeFor[syntax.BashPPFuncLit](),

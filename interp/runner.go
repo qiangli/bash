@@ -279,10 +279,12 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 			}
 			r.bgProcs = append(r.bgProcs, bg)
 			r.lastBang = bg
+			ctx, ended := r.backgroundStarts(ctx, &syntax.Stmt{Cmd: &syntax.Subshell{Stmts: ps.Stmts}})
 			go func() {
 				defer r2.closeDirFile()
 				defer func() {
 					*bg.exit = r2.exit
+					ended()
 					close(bg.done)
 					select {
 					case <-bg.pidReady:
@@ -4917,8 +4919,10 @@ func (r *Runner) stmt(ctx context.Context, st *syntax.Stmt) {
 			// next statement is what would unblock the redirection (e.g. the
 			// writer side of that FIFO).
 			launched := make(chan struct{})
+			bgCtx, ended := r.backgroundStarts(bgCtx, &st2)
 			go func() {
 				close(launched)
+				defer ended()
 				defer r2.closeDirFile()
 				if asyncStdin != nil {
 					defer asyncStdin.Close()
@@ -4985,6 +4989,7 @@ func (r *Runner) stmt(ctx context.Context, st *syntax.Stmt) {
 					r.notifyChildReaped()
 				}
 				cleanup()
+				ended()
 				close(bg.done)
 			}()
 			// A real shell forks an asynchronous simple command before it
@@ -5213,7 +5218,7 @@ func stmtUpdatesPipeStatus(st *syntax.Stmt) bool {
 	switch st.Cmd.(type) {
 	case *syntax.BinaryCmd, // pipelines set it in cmd(); &&/|| delegate
 		*syntax.Block, *syntax.IfClause, *syntax.ForClause,
-		*syntax.WhileClause, *syntax.CaseClause:
+		*syntax.WhileClause, *syntax.CaseClause, *syntax.BashPPDecorated:
 		return false
 	}
 	return true
@@ -5340,7 +5345,7 @@ func (r *Runner) stmtRunCmd(ctx context.Context, st *syntax.Stmt) {
 		} else {
 			r.exit.clear()
 		}
-	} else if errExitExemptByAndOr(st.Cmd) || r.exit.errexitExempt {
+	} else if errExitExemptByAndOr(st.Cmd) || r.exit.errexitExempt || r.bashPPDecoratedSettled(st.Cmd) {
 	} else if !r.exit.ok() && !r.noErrExit {
 		if !r.inFunc {
 			prevLineno := r.ecfg.OverrideLineno
@@ -6006,6 +6011,8 @@ func (r *Runner) cmdGeneral(ctx context.Context, cm syntax.Command) {
 		// The complete source unit is prepared before its first statement.
 		// A declaration block has no execution side effect at this point.
 		return
+	case *syntax.BashPPDecorated:
+		r.bashPPCommandDecorated(ctx, cm)
 	case *syntax.BashPPAgenticBlock:
 		saved := r.bashPPAgentic
 		r.bashPPAgentic = true
@@ -8928,6 +8935,7 @@ func (r *Runner) cmdGeneral(ctx context.Context, cm syntax.Command) {
 			cancel()
 		}
 		bgCtx = context.WithValue(bgCtx, bgProcCtxKey{}, bg)
+		bgCtx, ended := r.backgroundStarts(bgCtx, cm.Stmt)
 		go func() {
 			defer r2.closeDirFile()
 			defer func() {
@@ -8946,6 +8954,7 @@ func (r *Runner) cmdGeneral(ctx context.Context, cm syntax.Command) {
 				default:
 					close(bg.pidReady)
 				}
+				ended()
 				close(bg.done)
 			}()
 			r2.Run(bgCtx, cm.Stmt)
@@ -9110,6 +9119,7 @@ func (r *Runner) trapCallback(ctx context.Context, callback, name string) uint8 
 		// ignore errors in the callback
 		return 0
 	}
+	markEvaluated(file, callback)
 	oldExit := r.exit
 	oldTrapEntryExit := r.trapEntryExit
 	r.trapEntryExit = oldExit
@@ -11771,7 +11781,7 @@ func (r *Runner) execAs(ctx context.Context, pos syntax.Pos, argv0 string, clear
 	}
 	if replace && r.subshellLevel == 0 && !r.inBashPPTask() {
 		hc := HandlerCtx(hctx)
-		hc.ExecReplace = true
+		hc.ExecReplace = r.bashPPHeld == 0 && (r.execKeepsShell == nil || !r.execKeepsShell())
 		hctx = context.WithValue(hctx, handlerCtxKey{}, hc)
 	}
 	r.emitAudit("exec", pos, args, false)

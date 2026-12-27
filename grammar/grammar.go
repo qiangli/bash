@@ -17,7 +17,7 @@ import (
 // Bash text with its comment, quote and heredoc boundaries. fence-lexeme is a
 // lexical primitive: standard GBNF cannot retain an arbitrary opener width and
 // require the first line with that exact width to be its closer.
-var OpaqueRules = []string{"bash-fragment", "fence-lexeme"}
+var OpaqueRules = []string{"bash-fragment", "command-start", "fence-lexeme"}
 
 // ReportedRules are the delta-owned sites the interpreter records on success.
 var ReportedRules = []string{
@@ -626,6 +626,7 @@ var reported = func() map[string]bool {
 
 var hooks = map[string]func(m *matcher, pos int) (int, bool){
 	"bash-fragment": bashFragment,
+	"command-start": commandStart,
 	"fence-lexeme":  fenceLexeme,
 }
 
@@ -659,6 +660,79 @@ func fenceLexeme(m *matcher, pos int) (int, bool) {
 }
 
 // ---- opaque base-Bash fragment ----
+
+// notCommand lists the reserved words that end or continue a compound command.
+var notCommand = map[string]bool{
+	"then": true, "elif": true, "else": true, "fi": true, "do": true, "done": true, "esac": true, "}": true,
+	"function": true, "func": true, // a declaration, if it is one, has its own production
+}
+
+// commandStart checks that a command begins under a decorator stack, or that
+// the file ends there, and consumes nothing.
+func commandStart(m *matcher, pos int) (int, bool) {
+	src := strings.TrimLeft(m.src[pos:], " \t")
+	bare, apart := bareHead(m, pos)
+	if src == "" { // checks at the end of a file, but not a bare `@name()`
+		return pos, !bare
+	}
+	if strings.ContainsRune(";&|)\n#", rune(src[0])) {
+		return pos, false
+	}
+	for _, rule := range []string{"fence-open", "embed-line", "decorator-head"} {
+		if _, ok := m.g.matchAt(rule, src, 0); ok {
+			return pos, false
+		}
+	}
+	word := src
+	if end := strings.IndexAny(src, " \t\n;&|()<>"); end >= 0 {
+		word = src[:end]
+	}
+	if bare && !apart && (compound[word] || src[0] == '(') {
+		return pos, false // Bash reads the two as a function `@name`
+	}
+	return pos, !notCommand[word]
+}
+
+var compound = map[string]bool{"{": true, "[[": true, "if": true, "for": true, "while": true, "until": true, "case": true, "select": true}
+
+// bareHead reports whether the last decorator before pos is `@name()`, and
+// whether a semicolon stands after it.
+func bareHead(m *matcher, pos int) (bare, apart bool) {
+	for line := pos; line > 0; {
+		line = strings.LastIndexByte(m.src[:line-1], '\n') + 1
+		// Read forward from the nearest line that leads to pos.
+		at, found := line, false
+		for {
+			for at < pos {
+				if at = pos - len(strings.TrimLeft(m.src[at:pos], " \t\n")); at < pos && m.src[at] == ';' {
+					apart = true
+					at++
+				} else if at < pos && m.src[at] == '#' {
+					at += max(1, strings.IndexByte(m.src[at:pos], '\n'))
+				} else {
+					break
+				}
+			}
+			if at >= pos {
+				if found {
+					return bare, apart
+				}
+				break
+			}
+			head, ok := m.g.matchAt("decorator-head", m.src, at)
+			if !ok {
+				break
+			}
+			end, ok := m.g.matchAt("decorator", m.src, at)
+			if !ok || end > pos {
+				break
+			}
+			bare = strings.TrimSpace(m.src[head:end-1]) == ""
+			at, found, apart = end, true, false
+		}
+	}
+	return false, false
+}
 
 // bashFragment consumes ordinary Bash text up to the next point the delta
 // grammar owns: a bare `{` or `}` word, a column-one fence header or embed

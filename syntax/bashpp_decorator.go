@@ -6,10 +6,11 @@ package syntax
 import "strings"
 
 // bashppDecoratedDecl recognizes an entire decorator stack and its function
-// declaration in one transaction. Any unsupported argument, missing separator,
-// or non-declaration target restores the ordinary Bash parse byte for byte.
+// declaration, or the command it stands above, in one transaction. Any
+// unsupported argument, missing separator or other target restores the ordinary
+// Bash parse byte for byte.
 func (p *Parser) bashppDecoratedDecl(s *Stmt) bool {
-	if p.tok != _LitWord || !strings.HasPrefix(p.val, "@") || p.spaced || p.r != '(' {
+	if p.tok != _LitWord || !strings.HasPrefix(p.val, "@") || p.r != '(' {
 		return false
 	}
 	txn := p.beginBashPPTxn()
@@ -76,6 +77,7 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt) bool {
 		case _Newl:
 			for p.got(_Newl) {
 			}
+		case _EOF:
 		default:
 			txn.rollback(p)
 			return false
@@ -83,21 +85,27 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt) bool {
 		decorator.Comments, p.accComs = p.accComs, nil
 		decorators = append(decorators, decorator)
 
-		if p.tok == _LitWord && strings.HasPrefix(p.val, "@") && p.r == '(' && !p.spaced {
+		if p.tok == _LitWord && strings.HasPrefix(p.val, "@") && p.r == '(' {
 			continue
 		}
 		break
 	}
 
-	// Parse only the declaration-shaped target. The recursive statement parser
+	// Checks at the end of a file, with nothing below them, are made there. `@name()` alone stays the
+	// head of a Bash function without a body.
+	if p.tok == _EOF && len(decorators[len(decorators)-1].Args) > 0 {
+		txn.commit(p)
+		s.Cmd = &BashPPDecorated{Decorators: decorators}
+		return true
+	}
+
+	// Parse only the one target. The recursive statement parser
 	// is intentional: it keeps typed methods, agentic declarations, both shell
 	// function spellings, and their diagnostics on their existing code paths.
-	if p.tok != _LitWord {
-		txn.rollback(p)
-		return false
-	}
-	probe := &Stmt{Position: p.pos}
-	if p.gotStmtPipe(probe, false) == nil || p.err != nil {
+	// A pipe comes back as another statement than the one its first command
+	// was read into.
+	probe := p.gotStmtPipe(&Stmt{Position: p.pos}, false)
+	if probe == nil || p.err != nil {
 		txn.rollback(p)
 		return false
 	}
@@ -106,11 +114,32 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt) bool {
 		decl.Decorators = decorators
 	case *FuncDecl:
 		decl.Decorators = decorators
-	default:
+	case *SourceBlock:
 		txn.rollback(p)
 		return false
+	default:
+		txn.commit(p)
+		s.Cmd = &BashPPDecorated{Decorators: decorators, Stmt: probe}
+		return true
 	}
 	txn.commit(p)
 	s.Cmd, s.Redirs = probe.Cmd, probe.Redirs
 	return true
 }
+
+// BashPPDecorated is a command under a decorator stack: the decorators hold for
+// that command, which runs where it stands, in the current shell. Stmt is nil
+// for a stack at the end of a file.
+type BashPPDecorated struct {
+	Decorators []*BashPPDecorator
+	Stmt       *Stmt
+}
+
+func (d *BashPPDecorated) Pos() Pos { return d.Decorators[0].Pos() }
+func (d *BashPPDecorated) End() Pos {
+	if d.Stmt != nil {
+		return d.Stmt.End()
+	}
+	return d.Decorators[len(d.Decorators)-1].End()
+}
+func (*BashPPDecorated) commandNode() {}

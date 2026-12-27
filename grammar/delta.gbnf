@@ -2,7 +2,7 @@
 # Alternatives are ordered (PEG): the first that matches wins. Repetition is
 # greedy. `root` recognizes a whole newline-terminated program by composing the
 # delta-owned productions with the explicitly opaque base-Bash fragment. The
-# interpreter in grammar.go binds only `bash-fragment` to Go code; every other
+# interpreter in grammar.go binds only the `OpaqueRules` to Go code; every other
 # verdict follows from the rules below. See README.md for what stays opaque.
 
 root ::= item*
@@ -55,15 +55,18 @@ fence-lexeme ::= [^\n]*
 embed-path ::= "\"" ("./" | "../") [^"\\\n]* "\""
 embed-line ::= "embed" space format-name space embed-path fence-tail maybe-space comment? "\n"
 
-# ---- decorators: a column-one stack ending at a function declaration ----
+# ---- decorators: a stack above a function declaration or a command ----
 decorator-head ::= "@" selector "("
 decorator ::= decorator-head paren-text ")"
 # A decorator commits at `@name(` and must end its line, or end at `;`.
 decorator-line ::= decorator maybe-space comment? "\n" skip-line* | decorator maybe-space ";" maybe-space comment? ("\n" skip-line*)?
-decorated-decl ::= decorator-line+ function-decl
+decorated-decl ::= (maybe-space decorator-line)+ maybe-space (function-decl | command-start)
+# Consumes nothing. The interpreter checks that a command begins here, or that
+# the file ends here and the last decorator is not a bare `@name()`.
+command-start ::= ""
 function-decl ::= typed-func | typed-method | agentic-shell-func | agentic-typed-func | agentic-typed-method | shell-function
 # `@name()` followed by a compound body is Bash's own definition of a function named `@name`.
-at-function ::= "@" name "(" maybe-space ")" header-end block
+at-function ::= "@" selector "(" maybe-space ")" header-end block
 indented-at-function ::= space at-function
 
 # ---- agentic: a block, or a modifier on a shell or typed declaration ----

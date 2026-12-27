@@ -1173,6 +1173,7 @@ func (r *Runner) runSignalTrap(ctx context.Context, callback, name string) {
 	if err != nil {
 		return // ignore parse errors in the callback, as trapCallback does
 	}
+	markEvaluated(file, callback)
 	oldExit := r.exit
 	// POSIX interp 1602: a bare `return` directly in this action returns
 	// the $? in effect at trap entry. Record it and the call depth so the

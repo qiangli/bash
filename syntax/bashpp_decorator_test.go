@@ -89,8 +89,10 @@ func TestBashPPDecoratorsRoundTrip(t *testing.T) {
 func TestBashPPDecoratorWholeStackFallback(t *testing.T) {
 	for _, src := range []string{
 		"@one()\n@two() { :; }\n",
-		"@one(x)\n@two(y)\necho nope\n",
+		"@one(x)\n&& a\n",
 		"@one(x) echo nope\n",
+		"@one(x)\n@two()\n",
+		"f() {\n@one(x)\n}\n",
 		"@one(bad:)\nfunc f() {}\n",
 	} {
 		bash, bashErr := syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.KeepComments(true)).Parse(strings.NewReader(src), "")
@@ -153,5 +155,86 @@ func TestBashPPDecoratorMinify(t *testing.T) {
 	}
 	if _, err := syntax.NewParser(syntax.Variant(syntax.LangBashPP)).Parse(strings.NewReader(out.String()), ""); err != nil {
 		t.Fatalf("minified decorators do not parse: %q: %v", out.String(), err)
+	}
+}
+
+// A stack above a command holds that command: a whole pipe, not what follows it.
+func TestBashPPDecoratorAboveCommand(t *testing.T) {
+	for _, c := range []struct{ src, body, rest string }{
+		{"@one(x)\n@two()\n\n# why\necho a >b\necho after\n", "echo a >b", "echo after"},
+		{"@one(x); echo a\n", "echo a", ""},
+		{"@one(x); @two(y); echo a\n", "echo a", ""},
+		{"@one(x)\na | b |& c\n", "a | b |& c", ""},
+		{"@one(x)\nif a; then b; fi | c\n", "if a; then b; fi | c", ""},
+		{"@one(x)\nfor i in 1; do break; done\n", "for i in 1; do break; done", ""},
+		{"@one(x)\nv=1\n", "v=1", ""},
+		{"@one(x)\n(a; b) >c\n", "(a; b) >c", ""},
+		{"@one(x)\n\"$a\" b\n", "\"$a\" b", ""},
+		{"@one(x)\n>c\n", ">c", ""},
+		{"@one(x)\n[[ -s a ]]\n", "[[ -s a ]]", ""},
+		{"@one(x)\n! a\n", "! a", ""},
+		{"@one(x)\ndeclare a=1\n", "declare a=1", ""},
+		{"@one(x)\nshift\n", "shift", ""},
+		{"  @one(x)\n  @two(y)\n  a\n", "a", ""},
+		{"@two(y)\n@one(x) # why\n", "", ""},
+	} {
+		file, err := syntax.NewParser(syntax.Variant(syntax.LangBashPP), syntax.KeepComments(true)).Parse(iotest.OneByteReader(strings.NewReader(c.src)), "")
+		if err != nil {
+			t.Fatalf("%q: %v", c.src, err)
+		}
+		held, ok := file.Stmts[0].Cmd.(*syntax.BashPPDecorated)
+		if !ok || len(held.Decorators) != strings.Count(c.src, "@") {
+			t.Fatalf("%q: got %#v", c.src, file.Stmts[0].Cmd)
+		}
+		print := func(n syntax.Node) string {
+			var b strings.Builder
+			if err := syntax.NewPrinter(syntax.SingleLine(true)).Print(&b, n); err != nil {
+				t.Fatal(err)
+			}
+			return strings.TrimSpace(b.String())
+		}
+		if (held.Stmt == nil) != (c.body == "") {
+			t.Fatalf("%q: held %v", c.src, held.Stmt)
+		}
+		if held.Stmt != nil {
+			held.Stmt.Comments = nil
+			if got := print(held.Stmt); got != c.body {
+				t.Errorf("%q: body %q, want %q", c.src, got, c.body)
+			}
+		}
+		if c.rest != "" && (len(file.Stmts) != 2 || print(file.Stmts[1]) != c.rest) {
+			t.Errorf("%q: lost what follows", c.src)
+		}
+	}
+}
+
+// What is printed reads as the same program again, at any depth and in every form.
+func TestBashPPDecoratedCommandPrints(t *testing.T) {
+	const src = "@one(x)\necho a | b # why\nif c; then\n\t@one(x)\n\t@two(y)\n\techo b\nfi\nf() {\n\t@one(x)\n\tg && h\n}\n@one(x)\nfor i in 1; do\n\t@one(y); echo $i\ndone\n@one(x)\n@two(y)\n"
+	parse := func(src string) *syntax.File {
+		file, err := syntax.NewParser(syntax.Variant(syntax.LangBashPP), syntax.KeepComments(true)).Parse(strings.NewReader(src), "")
+		if err != nil {
+			t.Fatalf("%v in\n%s", err, src)
+		}
+		return file
+	}
+	print := func(file *syntax.File, o ...syntax.PrinterOption) string {
+		var b strings.Builder
+		if err := syntax.NewPrinter(o...).Print(&b, file); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	if got := print(parse(src)); got != src {
+		t.Errorf("printed as\n%s\nwant\n%s", got, src)
+	}
+	for _, o := range []syntax.PrinterOption{syntax.SingleLine(true), syntax.Minify(true), syntax.Indent(4)} {
+		text := print(parse(src), o)
+		if n := strings.Count(text, "@"); n != 8 {
+			t.Errorf("%d decorators in\n%s", n, text)
+		}
+		if again := print(parse(text), o); again != text {
+			t.Errorf("printed as\n%s\nand then as\n%s", text, again)
+		}
 	}
 }

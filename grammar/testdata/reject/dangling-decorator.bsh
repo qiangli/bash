@@ -1,2 +1,3 @@
-@guard("read")
-echo done
+f() {
+  @guard("read")
+}

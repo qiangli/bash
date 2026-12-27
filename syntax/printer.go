@@ -2045,6 +2045,13 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		p.wordJoin(cmd.Before)
 		p.space()
 		p.command(cmd.Call, nil)
+	case *BashPPDecorated:
+		if cmd.Stmt == nil {
+			p.bashppDecorators(cmd.Decorators, cmd.Decorators[len(cmd.Decorators)-1].Pos())
+			break
+		}
+		p.bashppDecorators(cmd.Decorators, cmd.Stmt.Pos())
+		p.stmt(cmd.Stmt)
 	case *BashPPAgenticBlock:
 		p.spacedString("agentic", cmd.Kw.Pos())
 		p.space()

@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/qiangli/bash/expand"
 	"github.com/qiangli/bash/syntax"
@@ -44,6 +46,16 @@ type Call struct {
 	Results []any
 	// Status is the exit status the call will report.
 	Status int
+	// Stop is set by a decorator that holds a command to something, such as a
+	// check. If the decorators stand above a command (not a function) and it
+	// ends with a failure, the shell ends with its Status, as under set -e:
+	// not where the status is tested, as by if or ||.
+	Stop bool
+	// Decorator is the source of the decorator that runs, nil if advice
+	// applied it. It is the native decorator's until it calls Next.
+	Decorator *syntax.BashPPDecorator
+	// File is the script file that the decorators stand in.
+	File string
 	// Agentic reports whether the DECLARATION is marked agentic. It is
 	// the declaration's contract, not the caller frame's state.
 	Agentic bool
@@ -90,6 +102,7 @@ func (c *Call) Run(ctx context.Context, src string, vars map[string]string) int 
 		r.errf("%s: %v\n", c.Name, err)
 		return 2
 	}
+	markEvaluated(file, src)
 	saved := r.bashPPDecoratorFrame()
 	savedExit := r.exit
 	r.bashPPRestoreDecoratorFrame(c.chain.frame)
@@ -114,11 +127,17 @@ func (c *Call) Run(ctx context.Context, src string, vars map[string]string) int 
 		r.setVarString(name, vars[name])
 	}
 	r.exit = exitStatus{}
+	// A check is a condition: set -e does not end the shell in it, and the
+	// script's DEBUG and ERR traps watch the script.
+	tested, traps := r.noErrExit, r.trapCallbacks
+	r.noErrExit, r.trapCallbacks = true, maps.Clone(traps)
+	delete(r.trapCallbacks, "DEBUG")
+	delete(r.trapCallbacks, "ERR")
 	r.stmts(ctx, file.Stmts)
-	status := int(r.exit.code)
-	exiting := r.exit.exiting
+	r.noErrExit, r.trapCallbacks = tested, traps
+	status, fatal := int(r.exit.code), r.exit.fatalExit
 	r.bashPPRestoreDecoratorFrame(saved)
-	if !exiting {
+	if !fatal { // exit ends the check, not the shell
 		r.exit = savedExit
 	}
 	return status
@@ -189,6 +208,7 @@ type bashPPDecoratorRung struct {
 	// literal holds pre-evaluated advised arguments; args is nil then.
 	literal []DecoratorArg
 	advised string
+	source  *syntax.BashPPDecorator
 }
 
 // bashPPDecoratorFrame is the target frame's execution context, captured when
@@ -257,7 +277,10 @@ type bashPPDecoratorChain struct {
 	// decorated function and FUNCNAME[1] the innermost decorator.
 	targetDepth int
 	bodyRan     bool
-	failed      bool
+	// inPlace: the target is a command, which runs in the shell as it is and
+	// leaves its changes there (its arguments, its scope, a pending return).
+	inPlace bool
+	failed  bool
 }
 
 const bashPPDecoratorCallType = "Call"
@@ -411,7 +434,7 @@ func bashPPDecoratorRungs(decorators []*syntax.BashPPDecorator, advised []Decora
 		if d.Name.Value == bashPPGoErrorDecoratorName {
 			continue
 		}
-		rungs = append(rungs, bashPPDecoratorRung{name: d.Name.Value, args: d.Args, argNames: d.ArgNames})
+		rungs = append(rungs, bashPPDecoratorRung{name: d.Name.Value, args: d.Args, argNames: d.ArgNames, source: d})
 	}
 	return rungs
 }
@@ -471,7 +494,7 @@ func (r *Runner) bashPPNewDecoratorChain(name string, rungs []bashPPDecoratorRun
 			values[i] = bashPPDecoratorCellValue(cells[i])
 		}
 	}
-	call := &Call{Name: name, Args: values, Agentic: agentic}
+	call := &Call{Name: name, File: r.filename, Args: values, Agentic: agentic}
 	pos := r.curStmtPos
 	if pos.IsValid() {
 		call.Site = fmt.Sprintf("%s:%d", r.filename, pos.Line())
@@ -602,6 +625,7 @@ func (c *bashPPDecoratorChain) fail(format string, args ...any) {
 	r.exit.code = 1
 	r.bashPPDecoratorFailSeq++
 	c.failed = true
+	c.call.Status = 1 // the decorators around this one see that it did not pass
 }
 
 // runBody runs the target in its own frame and records the outcome on the
@@ -616,15 +640,25 @@ func (c *bashPPDecoratorChain) runBody(ctx context.Context) {
 	r.bashPPDecoratorStack = c.stack
 	r.bashPPRestoreDecoratorFrame(c.frame)
 	top := len(r.callStack) - 1
-	rotated := c.targetDepth >= 0 && c.targetDepth < top
+	rotated := !c.inPlace && c.targetDepth >= 0 && c.targetDepth < top
 	if rotated {
 		target := r.callStack[c.targetDepth]
 		copy(r.callStack[c.targetDepth:], r.callStack[c.targetDepth+1:top+1])
 		r.callStack[top] = target
 	}
 	mark := len(r.bashPPDeferStack)
+	r.bashPPHeld++
+	frames := r.callStack
+	if c.inPlace {
+		r.callStack = frames[: c.targetDepth+1 : c.targetDepth+1] // the command is in no function of a decorator
+	}
 	status, results := c.body(ctx)
-	if !r.exit.exiting {
+	r.callStack = frames
+	r.bashPPHeld--
+	if c.inPlace {
+		c.frame = r.bashPPDecoratorFrame()
+		c.call.Args = bashPPArgValues(r.Params)
+	} else if !r.exit.exiting {
 		r.bashPPRunDefers(ctx, mark)
 	} else if !r.bashPPTestingCancelUnwind(ctx, mark) {
 		r.bashPPDeferStack = r.bashPPDeferStack[:mark]
@@ -646,6 +680,12 @@ func (c *bashPPDecoratorChain) runBody(ctx context.Context) {
 			}
 		}
 		r.exit = exitStatus{}
+		c.sync()
+	} else if r.exit.exiting && !r.exit.fatalExit && !c.failed {
+		c.call.Status = int(r.exit.code) // `exit N` in the body, or set -e
+		c.sync()
+	} else if !c.failed && r.bashPPPanicking() {
+		c.call.Status = 2 // the body did not come to its end, also if somebody recovers
 		c.sync()
 	}
 	if rotated && len(r.callStack) == top+1 {
@@ -683,7 +723,12 @@ func (c *bashPPDecoratorChain) runNative(ctx context.Context, rung bashPPDecorat
 		positional := len(rung.args) - len(rung.argNames)
 		saved := c.decoratorArgScope()
 		for i, w := range rung.args {
-			arg := DecoratorArg{Value: r.bashPPExprValue(w)}
+			var arg DecoratorArg
+			if code, ok := bashPPDecoratorCode(w); ok && r.bashPPCodeDecorators[rung.name] {
+				arg.Value = code
+			} else {
+				arg.Value = r.bashPPExprValue(w)
+			}
 			if i >= positional {
 				arg.Name = rung.argNames[i-positional].Value
 			}
@@ -693,13 +738,49 @@ func (c *bashPPDecoratorChain) runNative(ctx context.Context, rung bashPPDecorat
 	}
 	c.load()
 	r.bashPPDecoratorStack = append(r.bashPPDecoratorStack, rung.name)
+	c.call.Decorator = rung.source
 	err := fn(ctx, c.call, args)
+	if r.exit.exiting && !r.exit.fatalExit && c.bodyRan && err == nil {
+		r.exit.code = uint8(c.call.Status) // the shell ends with what the decorator made of it
+	}
 	r.bashPPDecoratorStack = r.bashPPDecoratorStack[:len(r.bashPPDecoratorStack)-1]
 	if err != nil {
 		c.fail("BASHPP-EDECO-NATIVE: @%s: %v\n", rung.name, err)
 		return
 	}
 	c.sync()
+}
+
+// CodeDecorators names the native decorators whose arguments are shell code
+// that they run themselves, such as a check that is made after the body. The
+// text of a double-quoted argument then reaches them as it is written, with \"
+// \\ \$ and \` standing for the character: expanding it before the call would
+// look at the world as it was before the body.
+func CodeDecorators(names ...string) RunnerOption {
+	return func(r *Runner) error {
+		r.bashPPCodeDecorators = make(map[string]bool, len(names))
+		for _, name := range names {
+			r.bashPPCodeDecorators[name] = true
+		}
+		return nil
+	}
+}
+
+// bashPPDecoratorCode returns the text of an argument that is one double-quoted
+// string.
+func bashPPDecoratorCode(w *syntax.Word) (string, bool) {
+	if len(w.Parts) != 1 {
+		return "", false
+	}
+	if q, ok := w.Parts[0].(*syntax.DblQuoted); !ok || q.Dollar {
+		return "", false
+	}
+	var b strings.Builder
+	if err := syntax.NewPrinter().Print(&b, w); err != nil {
+		return "", false
+	}
+	text := strings.TrimSuffix(strings.TrimPrefix(b.String(), `"`), `"`)
+	return strings.NewReplacer(`\"`, `"`, `\\`, `\`, `\$`, `$`, "\\`", "`", "\\\n", "").Replace(text), true
 }
 
 // bashPPDecoratorContextName is the hidden binding the synthesized call
@@ -1207,6 +1288,148 @@ func (r *Runner) bashPPCallDecorated(ctx context.Context, name string, entry *ba
 		return
 	}
 	r.exit = exitStatus{code: uint8(chain.call.Status)}
+}
+
+// bashPPCommandDecorated runs a command under its decorators, in the current
+// shell: with its last status, its pipe and its loop as they are without them.
+func (r *Runner) bashPPCommandDecorated(ctx context.Context, cm *syntax.BashPPDecorated) {
+	r.bashPPFailedNow = false
+	line := cm.Pos().Line()
+	if cm.Stmt != nil {
+		line = cm.Stmt.Pos().Line()
+	}
+	end := func(code uint8, stop bool) {
+		r.exit = exitStatus{code: code, exiting: stop && !r.noErrExit}
+		r.pipeStatus = []string{strconv.Itoa(int(code))}
+		r.bashPPFailedNow = code != 0
+	}
+	for _, d := range cm.Decorators {
+		if strings.Contains(d.Name.Value, ".") {
+			r.errf("%sBASHPP-EDECO-RESERVED: @%s cannot stand above a command\n", r.bashErrPrefix(d.Pos()), d.Name.Value)
+			end(2, true)
+			return
+		}
+	}
+	chain := r.bashPPNewDecoratorChain(fmt.Sprintf("line %d", line), bashPPDecoratorRungs(cm.Decorators, nil), r.Params, nil, r.bashPPAgentic)
+	chain.inPlace = true
+	if n := len(r.callStack); n > 0 {
+		chain.call.Caller = r.callStack[n-1].funcName
+	}
+	defer chain.release()
+	last, lastPipe := r.lastExit, r.pipeStatus
+	var left exitStatus
+	pipe := lastPipe
+	var breaks, continues int
+	chain.body = func(ctx context.Context) (int, []string) {
+		if cm.Stmt == nil {
+			return 0, nil
+		}
+		r.lastExit, r.pipeStatus = last, lastPipe
+		r.stmt(ctx, cm.Stmt)
+		left, pipe = r.exit, r.pipeStatus
+		breaks, continues = r.breakEnclosing, r.contnEnclosing
+		r.breakEnclosing, r.contnEnclosing = 0, 0 // until the decorators are done
+		if !r.exit.exiting && !r.bashPPPanicking() {
+			r.exit.returning = false
+		}
+		return int(r.exit.code), nil
+	}
+	ok := chain.run(ctx)
+	r.bashPPRestoreDecoratorFrame(chain.frame)
+	if r.exit.exiting || r.bashPPPanicking() {
+		return
+	}
+	code := uint8(chain.call.Status)
+	switch {
+	case !ok:
+		end(1, true)
+	case !chain.bodyRan || code != left.code:
+		end(code, chain.call.Stop && code != 0)
+	default: // as the command left it
+		r.exit, r.pipeStatus = left, pipe
+		// The status of a command under ! is tested, as set -e has it.
+		if chain.call.Stop && code != 0 && !r.noErrExit && !cm.Stmt.Negated {
+			r.exit.exiting = true
+			return
+		}
+	}
+	if !r.exit.exiting {
+		r.breakEnclosing, r.contnEnclosing = breaks, continues
+	}
+}
+
+// bashPPDecoratedSettled reports that the command itself failed, so its own
+// statement has already run the ERR trap and errexit for it.
+func (r *Runner) bashPPDecoratedSettled(cmd syntax.Command) bool {
+	_, decorated := cmd.(*syntax.BashPPDecorated)
+	return decorated && !r.bashPPFailedNow
+}
+
+func bashPPArgValues(args []string) []any {
+	values := make([]any, len(args))
+	for i, arg := range args {
+		values[i] = arg
+	}
+	return values
+}
+
+// ExecKeepsShell sets a condition under which exec runs the program as a child
+// and the shell then ends with its status, instead of being replaced by it:
+// where the shell has work left at its end.
+func ExecKeepsShell(when func() bool) RunnerOption {
+	return func(r *Runner) error {
+		r.execKeepsShell = when
+		return nil
+	}
+}
+
+// markEvaluated tells the decorators of a text that a script evaluates from those
+// that stand in its file: their positions may be the same.
+func markEvaluated(file *syntax.File, src string) {
+	if !strings.Contains(src, "@") {
+		return
+	}
+	syntax.Walk(file, func(n syntax.Node) bool {
+		if d, ok := n.(*syntax.BashPPDecorator); ok {
+			d.Evaluated = true
+		}
+		return true
+	})
+}
+
+// BackgroundFunc is told of a background job before it starts. The job runs
+// under the context it returns, and done is called when the job has ended.
+// function gives what a name means in the shell that starts the job: the body of
+// the function and its decorators, or nil.
+type BackgroundFunc func(ctx context.Context, job *syntax.Stmt, function func(name string) (syntax.Node, []*syntax.BashPPDecorator)) (_ context.Context, done func())
+
+// OnBackground sets the function that is told of each background job.
+func OnBackground(f BackgroundFunc) RunnerOption {
+	return func(r *Runner) error {
+		r.onBackground = f
+		return nil
+	}
+}
+
+// backgroundStarts tells of a job. What it returns must be called before a wait
+// for the job can end; more calls do nothing.
+func (r *Runner) backgroundStarts(ctx context.Context, job *syntax.Stmt) (context.Context, func()) {
+	if r.onBackground == nil {
+		return ctx, func() {}
+	}
+	ctx, done := r.onBackground(ctx, job, func(name string) (syntax.Node, []*syntax.BashPPDecorator) {
+		if fn := r.bashPPFuncs[name]; fn != nil && fn.decl != nil {
+			return fn.decl, fn.decl.Decorators
+		}
+		if body := r.Funcs[name]; body != nil {
+			if entry := r.bashPPDecoratedShellFunc(name); entry != nil {
+				return body, entry.decorators
+			}
+			return body, nil
+		}
+		return nil, nil
+	})
+	return ctx, sync.OnceFunc(done)
 }
 
 // bashPPPrintDecorators writes a function's source decorators in the shape

@@ -443,6 +443,9 @@ func Walk(node Node, f func(Node) bool) {
 		if node.Body != nil {
 			Walk(node.Body, f)
 		}
+	case *BashPPDecorated:
+		walkList(node.Decorators, f)
+		walkNilable(node.Stmt, f)
 	case *BashPPAgenticBlock:
 		walkNilable(node.Kw, f)
 		if node.Body != nil {

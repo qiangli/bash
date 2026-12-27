@@ -1320,6 +1320,10 @@ type BashPPDecorator struct {
 	Rparen    Pos
 	Semicolon Pos
 	Comments  []Comment // comments before the next decorator or declaration
+
+	// Evaluated is set by the interpreter on what it reads from a string while
+	// the script runs (eval, a trap): its position is not one in a file.
+	Evaluated bool `json:"-"`
 }
 
 func (d *BashPPDecorator) Pos() Pos { return d.At }

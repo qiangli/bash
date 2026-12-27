@@ -2679,6 +2679,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 			if r.opts[optExpandAliases] {
 				if expanded, ok := r.expandRawAliasSource(src); ok {
 					if retry, rerr := p.Parse(strings.NewReader(expanded), ""); rerr == nil {
+						markEvaluated(retry, src)
 						r.withAliasReparse(r.aliasUseLine(int(pos.Line())), func() {
 							r.stmts(ctx, retry.Stmts)
 						})
@@ -2813,6 +2814,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 		prevEvalOffset, prevEvalExec := r.evalLineOffset, r.evalExec
 		r.evalLineOffset += int(pos.Line()) - 1
 		r.evalExec++
+		markEvaluated(file, src)
 		r.withAliasReparse(r.aliasUseLine(int(pos.Line())), func() {
 			r.stmts(ctx, file.Stmts)
 		})
@@ -5137,6 +5139,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 							syntax.Variant(syntax.LangBashPP)(p)
 						}
 						if prog, perr := p.Parse(strings.NewReader(cb), ""); perr == nil {
+							markEvaluated(prog, cb)
 							r.stmts(ctx, prog.Stmts)
 						}
 					}()
