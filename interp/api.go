@@ -71,6 +71,13 @@ const BashyHardIgnoreEnv = "BASHY_HARD_IGNORE"
 // Runner's exported fields are meant to be configured via [RunnerOption];
 // once a Runner has been created, the fields should be treated as read-only.
 type Runner struct {
+	// Where this runner stands in the history reader's line (see histSync).
+	// They belong to the runner, not to the shared history: a substitution or
+	// a background job runs beside its parent and must not change the parent's.
+	histReplay    bool // re-executing an expanded line
+	histCmdSubst  bool // in the body of a command substitution
+	histProcSubst bool // in the body of a process substitution
+
 	// ownedExecPaths are verified identities of Bashy-owned child binaries.
 	// Only these may consume the private argv handoff protocol.
 	ownedExecPaths []string
@@ -4049,6 +4056,9 @@ func (r *Runner) subshellWithBashPPCapture(background bool, capture map[*bashPPC
 		stderr:               r.stderr,
 		pipelineOutput:       r.pipelineOutput,
 		filename:             r.filename,
+		histReplay:           r.histReplay,
+		histCmdSubst:         r.histCmdSubst,
+		histProcSubst:        r.histProcSubst,
 		curStmtPos:           r.curStmtPos,
 		aliasReparseDepth:    r.aliasReparseDepth,
 		aliasBase:            r.aliasBase,

@@ -155,9 +155,10 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 				if cs.TempFile && cs.Left.Line() != cs.Right.Line() {
 					r.funsubLineOffset = 1
 				}
-				shellHist.cmdSubst.Add(1)
+				oldHistCmdSubst := r.histCmdSubst
+				r.histCmdSubst = true
 				r.stmts(ctx, cs.Stmts)
-				shellHist.cmdSubst.Add(-1)
+				r.histCmdSubst = oldHistCmdSubst
 				r.funsubLineOffset = oldFunsubLineOffset
 				reply := ""
 				if cs.ReplyVar {
@@ -238,9 +239,8 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 			} else {
 				r2.opts[optErrExit] = false
 			}
-			shellHist.cmdSubst.Add(1)
+			r2.histCmdSubst = true
 			r2.stmts(ctx, cs.Stmts)
-			shellHist.cmdSubst.Add(-1)
 			r2.exit.exiting = false // subshells don't exit the parent shell
 			r2.exit.discarding = false
 			r2.exit.returning = false // and they swallow `return` locally
@@ -267,6 +267,7 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 			r.procSubstPipes = append(r.procSubstPipes, pipe)
 
 			r2 := r.subshell(true)
+			r2.histProcSubst = true
 			stdout := r.origStdout
 			// TODO: note that `man bash` mentions that `wait` only waits for the last
 			// process substitution as long as it is $!; the logic here would mean we wait for all of them.

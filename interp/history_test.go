@@ -104,15 +104,24 @@ func runHistScript(t *testing.T, src string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	r, err := New(Dir(dir), StdIO(nil, &buf, &buf))
+	// A file, not a buffer: commands running side by side write to it at once.
+	out, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	r, err := New(Dir(dir), StdIO(nil, out, out))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := r.Run(context.Background(), file); err != nil {
 		t.Logf("run error: %v", err)
 	}
-	return buf.String()
+	got, err := os.ReadFile(out.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(got)
 }
 
 func TestHistoryBuiltinRecording(t *testing.T) {
