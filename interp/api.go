@@ -483,6 +483,9 @@ type Runner struct {
 
 	filename            string // only if Node was a File, or set for incremental runs
 	incrementalFilename string
+	// jobFilename is the filename of the shell that started this one: a job is
+	// run as a node of its own, which has none.
+	jobFilename string
 	interactiveShell    bool
 
 	// cmdlineNoExec records that noexec was requested as a command-line
@@ -4066,6 +4069,7 @@ func (r *Runner) subshellWithBashPPCapture(background bool, capture map[*bashPPC
 		stderr:               r.stderr,
 		pipelineOutput:       r.pipelineOutput,
 		filename:             r.filename,
+		jobFilename:          r.scriptFilename(),
 		histReplay:           r.histReplay,
 		histCmdSubst:         r.histCmdSubst,
 		histProcSubst:        r.histProcSubst,

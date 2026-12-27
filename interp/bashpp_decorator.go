@@ -4,6 +4,7 @@
 package interp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -405,7 +406,7 @@ func (r *Runner) bashPPRegisterDecorators(name string, pos syntax.Pos, decorator
 	}
 	var advised []DecoratorSpec
 	seen := make(map[string]bool)
-	for _, spec := range r.bashPPAdvice(name, r.filename, agentic) {
+	for _, spec := range r.bashPPAdvice(name, r.scriptFilename(), agentic) {
 		if spec.Name == "" || spec.ID == "" || seen[spec.ID] {
 			continue
 		}
@@ -494,10 +495,10 @@ func (r *Runner) bashPPNewDecoratorChain(name string, rungs []bashPPDecoratorRun
 			values[i] = bashPPDecoratorCellValue(cells[i])
 		}
 	}
-	call := &Call{Name: name, File: r.filename, Args: values, Agentic: agentic}
+	call := &Call{Name: name, File: r.scriptFilename(), Args: values, Agentic: agentic}
 	pos := r.curStmtPos
 	if pos.IsValid() {
-		call.Site = fmt.Sprintf("%s:%d", r.filename, pos.Line())
+		call.Site = fmt.Sprintf("%s:%d", r.scriptFilename(), pos.Line())
 	}
 	call.Caller = "main"
 	// The target's own frame is already on the stack; its caller is the one
@@ -1463,3 +1464,6 @@ func (r *Runner) bashPPPrintDecorators(decorators []*syntax.BashPPDecorator) {
 		r.out(buf.String())
 	}
 }
+
+// scriptFilename is the file that a decorator stands in, in a background job too.
+func (r *Runner) scriptFilename() string { return cmp.Or(r.filename, r.jobFilename) }
