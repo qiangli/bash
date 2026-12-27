@@ -1440,6 +1440,11 @@ func (r *Runner) bashPPPrintDecorators(decorators []*syntax.BashPPDecorator) {
 		var buf strings.Builder
 		buf.WriteString("@")
 		buf.WriteString(d.Name.Value)
+		if d.Check != nil {
+			syntax.NewPrinter(syntax.SingleLine(true)).Print(&buf, d.Check)
+			r.out(buf.String() + "\n")
+			continue
+		}
 		buf.WriteString("(")
 		positional := len(d.Args) - len(d.ArgNames)
 		for i, arg := range d.Args {

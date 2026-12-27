@@ -40,14 +40,29 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt, binCmd bool) bool {
 			return false
 		}
 		lparen := p.pos
+		open := txn.checkpoint(p)
 		p.next()
+		var check *Subshell
 		args, argNames, ellipsis, ok := p.bashppCallArgs()
-		if !ok || ellipsis.IsValid() || p.tok != rightParen {
+		rparen := p.pos
+		switch {
+		case ok && !ellipsis.IsValid() && p.tok == rightParen:
+			p.next()
+		case text == "require" || text == "ensure":
+			txn.rewind(p, open)
+			var held Stmt
+			p.subshell(&held)
+			check, _ = held.Cmd.(*Subshell)
+			if p.err != nil || check == nil || len(check.Stmts) == 0 {
+				txn.rollback(p)
+				return false
+			}
+			rparen = check.Rparen
+			args, argNames = []*Word{codeWord(check)}, nil
+		default:
 			txn.rollback(p)
 			return false
 		}
-		rparen := p.pos
-		p.next()
 
 		// @n() followed by a compound command is already Bash's definition
 		// syntax for a function literally named @n. Look only past newlines,
@@ -66,7 +81,7 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt, binCmd bool) bool {
 
 		decorator := &BashPPDecorator{
 			At: at, Name: name, Args: args, ArgNames: argNames,
-			Lparen: lparen, Rparen: rparen,
+			Lparen: lparen, Rparen: rparen, Check: check,
 		}
 		switch p.tok {
 		case semicolon:
@@ -133,6 +148,22 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt, binCmd bool) bool {
 	txn.commit(p)
 	s.Cmd, s.Redirs = probe.Cmd, probe.Redirs
 	return true
+}
+
+// codeWord is the text of a check that was written as a command, without
+// quotes: @require(test -s out && ready).
+func codeWord(check *Subshell) *Word {
+	var b strings.Builder
+	_ = NewPrinter(SingleLine(true)).Print(&b, &File{Stmts: check.Stmts, Last: check.Last})
+	at := posAddCol(check.Lparen, 1)
+	w := &Word{}
+	for i, part := range strings.Split(strings.TrimSpace(b.String()), "'") {
+		if i > 0 {
+			w.Parts = append(w.Parts, &DblQuoted{Left: at, Right: check.Rparen, Parts: []WordPart{&Lit{ValuePos: at, ValueEnd: check.Rparen, Value: "'"}}})
+		}
+		w.Parts = append(w.Parts, &SglQuoted{Left: at, Right: check.Rparen, Value: part})
+	}
+	return w
 }
 
 // bashppListEnd reports whether a list of commands ends here. Whether this end

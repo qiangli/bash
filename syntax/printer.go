@@ -2447,6 +2447,12 @@ func (p *Printer) bashppDecorators(decorators []*BashPPDecorator, target Pos) {
 		p.spacePad(decorator.At)
 		p.writeLit("@")
 		p.writeLit(decorator.Name.Value)
+		if decorator.Check != nil {
+			p.wantSpace = spaceNotRequired
+			p.command(decorator.Check, nil)
+			p.bashppDecoratorEnd(decorators, i, target)
+			continue
+		}
 		p.writeLit("(")
 		positional := len(decorator.Args) - len(decorator.ArgNames)
 		for j, arg := range decorator.Args {
@@ -2460,19 +2466,22 @@ func (p *Printer) bashppDecorators(decorators []*BashPPDecorator, target Pos) {
 			p.word(arg)
 		}
 		p.writeLit(")")
-		p.wantSpace = spaceRequired
-
-		next := target
-		if i+1 < len(decorators) {
-			next = decorators[i+1].Pos()
-		}
-		if decorator.Semicolon.IsValid() || p.minify || p.singleLine {
-			p.writeLit(";")
-			p.wantSpace = spaceRequired
-		}
-		p.comments(decorator.Comments...)
-		p.newlines(next)
+		p.bashppDecoratorEnd(decorators, i, target)
 	}
+}
+
+func (p *Printer) bashppDecoratorEnd(decorators []*BashPPDecorator, i int, target Pos) {
+	p.wantSpace = spaceRequired
+	next := target
+	if i+1 < len(decorators) {
+		next = decorators[i+1].Pos()
+	}
+	if decorators[i].Semicolon.IsValid() || p.minify || p.singleLine {
+		p.writeLit(";")
+		p.wantSpace = spaceRequired
+	}
+	p.comments(decorators[i].Comments...)
+	p.newlines(next)
 }
 
 func (p *Printer) ifClause(ic *IfClause, elif bool) {

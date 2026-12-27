@@ -1321,6 +1321,10 @@ type BashPPDecorator struct {
 	Semicolon Pos
 	Comments  []Comment // comments before the next decorator or declaration
 
+	// Check is the command that @require or @ensure was given without quotes.
+	// Args then has its text, and Walk visits that.
+	Check *Subshell
+
 	// Evaluated is set by the interpreter on what it reads from a string while
 	// the script runs (eval, a trap): its position is not one in a file.
 	Evaluated bool `json:"-"`
