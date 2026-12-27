@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/qiangli/bash/pathconv"
 )
 
 // EnvironmentRequest describes the source being planned. Source must be a file
@@ -168,7 +170,7 @@ func DiscoverEnvironment(request EnvironmentRequest) (EnvironmentPlan, error) {
 	if request.Source == "" {
 		return EnvironmentPlan{}, fmt.Errorf("polyglot: environment source is required")
 	}
-	source, err := filepath.Abs(request.Source)
+	source, err := filepath.Abs(nativeSourcePath(request.Source, runtime.GOOS == "windows"))
 	if err != nil {
 		return EnvironmentPlan{}, err
 	}
@@ -417,6 +419,16 @@ func typeScriptWorkspaceBoundary(dir string) bool {
 		Workspaces json.RawMessage `json:"workspaces"`
 	}
 	return json.Unmarshal(data, &pkg) == nil && len(pkg.Workspaces) > 0 && string(pkg.Workspaces) != "null"
+}
+
+// nativeSourcePath returns a script path in the form the host opens. A shell
+// script on Windows names its neighbours as /c/Users/…, a form filepath.Abs
+// reads as a folder "c" on the current drive.
+func nativeSourcePath(source string, windows bool) string {
+	if !windows || !strings.HasPrefix(source, "/") {
+		return source
+	}
+	return pathconv.ToOSMode("", source, true)
 }
 
 func nearestExistingDir(start string) (string, error) {

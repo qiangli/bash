@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/qiangli/bash/expand"
+	"github.com/qiangli/bash/pathconv"
 	"github.com/qiangli/bash/polyglot"
 	"github.com/qiangli/bash/syntax"
 )
@@ -50,9 +52,10 @@ func (r *Runner) bashPPPrepareSourceBlocks(ctx context.Context, file *syntax.Fil
 	for _, stmt := range file.Stmts {
 		switch node := stmt.Cmd.(type) {
 		case *syntax.SourceBlock:
-			artifact := file.Name
+			unit := sourceUnitPath("", file.Name, runtime.GOOS == "windows")
+			artifact := unit
 			if node.Src != nil {
-				artifact = filepath.Join(filepath.Dir(file.Name), node.Src.Value)
+				artifact = filepath.Join(filepath.Dir(unit), node.Src.Value)
 			}
 			artifactSources[polyglot.CanonicalLanguage(node.Language.Value)] = artifact
 			alias, runner := "", ""
@@ -79,8 +82,8 @@ func (r *Runner) bashPPPrepareSourceBlocks(ctx context.Context, file *syntax.Fil
 	source := file.Name
 	if source == "" {
 		source = filepath.Join(r.Dir, ".bashpp-stdin")
-	} else if !filepath.IsAbs(source) {
-		source = filepath.Join(r.Dir, source)
+	} else {
+		source = sourceUnitPath(r.Dir, source, runtime.GOOS == "windows")
 	}
 	r.bashPPForeignImports = make(map[string]*polyglot.Module, len(imports))
 	// One module identity — the same module or file in the same environment
@@ -898,4 +901,19 @@ func bashPPForeignErrorMethod(iv *bashPPInterfaceValue, method string) (*bashPPF
 	text := iv.cell.vr.String()
 	lit := &syntax.BashPPFuncLit{Kw: &syntax.Lit{Value: "func"}, Results: []*syntax.BashPPField{{FieldType: &syntax.Lit{Value: "string"}}}}
 	return &bashPPFunc{lit: lit, runtimeError: &bashPPRuntimeErrorCall{text: text, method: "Error"}}, true
+}
+
+// sourceUnitPath returns the file a source unit was read from as the host
+// opens it, joined to dir (if given) when it is relative. On Windows a script
+// names its neighbours as /c/Users/…: filepath.IsAbs calls that relative, so
+// it was joined to the working directory and the go.mod beside the file was
+// never found.
+func sourceUnitPath(dir, name string, windows bool) string {
+	if windows && strings.HasPrefix(name, "/") {
+		return pathconv.ToOSMode(dir, name, true)
+	}
+	if dir != "" && name != "" && !filepath.IsAbs(name) {
+		return filepath.Join(dir, name)
+	}
+	return name
 }
