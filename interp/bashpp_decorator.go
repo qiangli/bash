@@ -67,6 +67,15 @@ type Call struct {
 	chain *bashPPDecoratorChain
 }
 
+// Directory returns the shell's current directory without evaluating shell
+// source. It retains the last known name when the directory is removed.
+func (c *Call) Directory() string {
+	if c == nil || c.chain == nil || c.chain.r == nil {
+		return ""
+	}
+	return c.chain.r.Dir
+}
+
 // Next runs the next decorator in the chain, or the body when this is the
 // innermost decorator. It may be called more than once — a retry decorator
 // does exactly that — and each call re-runs everything inside it.

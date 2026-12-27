@@ -5,12 +5,37 @@ package interp_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/go-quicktest/qt"
 	"github.com/qiangli/bash/interp"
 )
+
+func TestBashPPDecoratorCallDirectory(t *testing.T) {
+	root := t.TempDir()
+	gone := filepath.Join(root, "gone")
+	if err := os.Mkdir(gone, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var dirs []string
+	natives := map[string]interp.DecoratorFunc{"dir": func(ctx context.Context, c *interp.Call, _ []interp.DecoratorArg) error {
+		dirs = append(dirs, c.Directory())
+		c.Next(ctx)
+		return nil
+	}}
+	src := "@dir()\nfunction f() { :; }\ncd " + strconv.Quote(gone) + "\nf\nrmdir " + strconv.Quote(gone) + "\nf\n"
+	_, stderr, err := runDecorated(t, src, interp.Decorators(natives))
+	if err != nil || stderr != "" {
+		t.Fatalf("run: %v %q", err, stderr)
+	}
+	if len(dirs) != 2 || dirs[0] != gone || dirs[1] != gone {
+		t.Fatalf("directories = %q, want twice %q", dirs, gone)
+	}
+}
 
 // TestBashPPDecoratorCallRun pins Call.Run: a native decorator evaluates a
 // shell check in the decorated call's frame — the call's Args as $1..$n,

@@ -49,6 +49,14 @@ type Call struct {
 	chain *decoratorChain
 }
 
+// Directory returns the current shell folder without evaluating shell source.
+func (c *Call) Directory() string {
+	if c == nil || c.chain == nil || c.chain.p == nil || c.chain.p.Session == nil {
+		return ""
+	}
+	return c.chain.p.Session.Dir()
+}
+
 // Next runs the next decorator in the chain, or the body when this is the
 // innermost decorator. Native decorators may pass a derived context; it
 // applies only to that continuation, without mutating the caller Program.
