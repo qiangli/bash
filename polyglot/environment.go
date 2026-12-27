@@ -170,7 +170,9 @@ func DiscoverEnvironment(request EnvironmentRequest) (EnvironmentPlan, error) {
 	if request.Source == "" {
 		return EnvironmentPlan{}, fmt.Errorf("polyglot: environment source is required")
 	}
-	source, err := filepath.Abs(nativeSourcePath(request.Source, runtime.GOOS == "windows"))
+	// Without a current directory filepath.Abs reports the error, if it matters.
+	cwd, _ := os.Getwd()
+	source, err := filepath.Abs(nativeSourcePath(cwd, request.Source, runtime.GOOS == "windows"))
 	if err != nil {
 		return EnvironmentPlan{}, err
 	}
@@ -423,12 +425,13 @@ func typeScriptWorkspaceBoundary(dir string) bool {
 
 // nativeSourcePath returns a script path in the form the host opens. A shell
 // script on Windows names its neighbours as /c/Users/…, a form filepath.Abs
-// reads as a folder "c" on the current drive.
-func nativeSourcePath(source string, windows bool) string {
+// reads as a folder "c" on the current drive. A rooted path that names no
+// drive is on the drive of dir.
+func nativeSourcePath(dir, source string, windows bool) string {
 	if !windows || !strings.HasPrefix(source, "/") {
 		return source
 	}
-	return pathconv.ToOSMode("", source, true)
+	return pathconv.ToOSMode(dir, source, true)
 }
 
 func nearestExistingDir(start string) (string, error) {

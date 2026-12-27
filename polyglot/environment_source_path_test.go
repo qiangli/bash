@@ -26,8 +26,21 @@ func TestNativeSourcePath(t *testing.T) {
 		{"-", true, "-"},
 		{"/c/Users/a/engine.bsh", false, "/c/Users/a/engine.bsh"},
 	} {
-		if got := nativeSourcePath(tc.in, tc.windows); !strings.EqualFold(filepath.ToSlash(got), strings.ReplaceAll(tc.want, `\`, "/")) && got != tc.want {
+		if got := nativeSourcePath("", tc.in, tc.windows); !strings.EqualFold(filepath.ToSlash(got), strings.ReplaceAll(tc.want, `\`, "/")) && got != tc.want {
 			t.Errorf("nativeSourcePath(%q, %v) = %q, want %q", tc.in, tc.windows, got, tc.want)
+		}
+	}
+}
+
+// A rooted path without a drive is on the drive of the current directory.
+func TestNativeSourcePathKeepsTheCurrentDrive(t *testing.T) {
+	for in, want := range map[string]string{
+		"/shared/engine.bsh":    "D:/shared/engine.bsh",
+		"/c/Users/a/engine.bsh": "C:/Users/a/engine.bsh",
+		"//server/s/engine.bsh": "//server/s/engine.bsh",
+	} {
+		if got := strings.ReplaceAll(nativeSourcePath(`D:\work`, in, true), `\`, "/"); got != want {
+			t.Errorf("nativeSourcePath from D: %q = %q, want %q", in, got, want)
 		}
 	}
 }

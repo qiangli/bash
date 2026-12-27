@@ -20,6 +20,8 @@ func TestSourceUnitPath(t *testing.T) {
 	}{
 		{`D:\work`, "/c/Users/a/engine.bsh", true, "C:/Users/a/engine.bsh"},
 		{"", "/c/Users/a/engine.bsh", true, "C:/Users/a/engine.bsh"},
+		// Rooted, no drive: the drive of the directory it is read in.
+		{`D:\work`, "/shared/engine.bsh", true, "D:/shared/engine.bsh"},
 		{"/work", "/c/Users/a/engine.bsh", false, "/c/Users/a/engine.bsh"},
 		{"/work", "engine.bsh", false, "/work/engine.bsh"},
 		{"", "engine.bsh", false, "engine.bsh"},
@@ -32,6 +34,21 @@ func TestSourceUnitPath(t *testing.T) {
 		if !strings.EqualFold(got, tc.want) {
 			t.Errorf("sourceUnitPath(%q, %q, %v) = %q, want %q", tc.dir, tc.name, tc.windows, got, tc.want)
 		}
+	}
+}
+
+// A fence keeps a relative unit name as it is; only a rooted one is made native.
+func TestHostUnitPath(t *testing.T) {
+	for name, want := range map[string]string{
+		"/shared/engine.bsh": "D:/shared/engine.bsh", "/c/Users/a/engine.bsh": "C:/Users/a/engine.bsh",
+		"engine.bsh": "engine.bsh", "": "",
+	} {
+		if got := strings.ReplaceAll(hostUnitPath(`D:\work`, name, true), `\`, "/"); got != want {
+			t.Errorf("hostUnitPath(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if got := hostUnitPath("/work", "/shared/engine.bsh", false); got != "/shared/engine.bsh" {
+		t.Errorf("not on Windows: %q", got)
 	}
 }
 

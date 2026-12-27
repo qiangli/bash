@@ -52,7 +52,7 @@ func (r *Runner) bashPPPrepareSourceBlocks(ctx context.Context, file *syntax.Fil
 	for _, stmt := range file.Stmts {
 		switch node := stmt.Cmd.(type) {
 		case *syntax.SourceBlock:
-			unit := sourceUnitPath("", file.Name, runtime.GOOS == "windows")
+			unit := hostUnitPath(r.Dir, file.Name, runtime.GOOS == "windows")
 			artifact := unit
 			if node.Src != nil {
 				artifact = filepath.Join(filepath.Dir(unit), node.Src.Value)
@@ -910,10 +910,19 @@ func bashPPForeignErrorMethod(iv *bashPPInterfaceValue, method string) (*bashPPF
 // never found.
 func sourceUnitPath(dir, name string, windows bool) string {
 	if windows && strings.HasPrefix(name, "/") {
-		return pathconv.ToOSMode(dir, name, true)
+		return hostUnitPath(dir, name, true)
 	}
 	if dir != "" && name != "" && !filepath.IsAbs(name) {
 		return filepath.Join(dir, name)
+	}
+	return name
+}
+
+// hostUnitPath makes a rooted shell name native on Windows, on the drive of
+// dir when it names none, and leaves every other name alone.
+func hostUnitPath(dir, name string, windows bool) string {
+	if windows && strings.HasPrefix(name, "/") {
+		return pathconv.ToOSMode(dir, name, true)
 	}
 	return name
 }
