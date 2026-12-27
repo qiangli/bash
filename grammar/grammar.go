@@ -19,7 +19,7 @@ import (
 // Bash text with its comment, quote and heredoc boundaries. fence-lexeme is a
 // lexical primitive: standard GBNF cannot retain an arbitrary opener width and
 // require the first line with that exact width to be its closer.
-var OpaqueRules = []string{"bash-fragment", "command-start", "fence-lexeme"}
+var OpaqueRules = []string{"bash-fragment", "command-start", "list-close", "fence-lexeme"}
 
 // ReportedRules are the delta-owned sites the interpreter records on success.
 var ReportedRules = []string{
@@ -629,6 +629,7 @@ var reported = func() map[string]bool {
 var hooks = map[string]func(m *matcher, pos int) (int, bool){
 	"bash-fragment": bashFragment,
 	"command-start": commandStart,
+	"list-close":    listClose,
 	"fence-lexeme":  fenceLexeme,
 }
 
@@ -678,7 +679,7 @@ func commandStart(m *matcher, pos int) (int, bool) {
 	if end := strings.IndexAny(src, " \t\n;&|()<>"); end >= 0 {
 		word = src[:end]
 	}
-	if src == "" || src[0] == ')' && openParen(m.src[:pos]) || (strings.HasPrefix(src, ";;") || strings.HasPrefix(src, ";&")) && opened(m.src[:pos], listEnd["esac"]) || opened(m.src[:pos], listEnd[word]) {
+	if src == "" || listClosed(m, pos, src) || opened(m.src[:pos], listEnd[word]) {
 		return pos, !bare // checks at the end of a file or a list, but not a bare `@name()`
 	}
 	if strings.ContainsRune(";&|)\n#", rune(src[0])) {
@@ -693,6 +694,19 @@ func commandStart(m *matcher, pos int) (int, bool) {
 		return pos, false // Bash reads the two as a function `@name`
 	}
 	return pos, !notCommand[word]
+}
+
+// listClose checks that a list ends on the line of the last decorator, which is
+// not a bare `@name()`, and consumes nothing.
+func listClose(m *matcher, pos int) (int, bool) {
+	src := m.src[pos:]
+	bare, _ := bareHead(m, pos)
+	return pos, !bare && (listClosed(m, pos, src) || strings.HasPrefix(src, "`") && strings.Contains(m.src[:pos], "`"))
+}
+
+func listClosed(m *matcher, pos int, src string) bool {
+	return strings.HasPrefix(src, ")") && openParen(m.src[:pos]) ||
+		(strings.HasPrefix(src, ";;") || strings.HasPrefix(src, ";&") || strings.HasPrefix(src, ";|")) && opened(m.src[:pos], listEnd["esac"])
 }
 
 // openParen reports whether src has a "(" that is not of a decorator. Whether it

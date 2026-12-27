@@ -14,14 +14,14 @@ Editing a rule changes verdicts; the tests pin the published shape.
 The delta owns structure, not Bash: same-count tilde fences with opaque
 bodies (any count of three or more), the
 `embed` line with its quoted `./` or `../` path and the fence alias/runner
-tail, decorator lines committed at `@name(` and ending at a newline or `;`,
+tail, decorator lines committed at `@name(` and ending at a newline, `;` or the end of a list,
 the `@name()` + compound-body spelling that Bash already owns as a function
 named `@name`, the four `agentic` forms plus the near-miss `agentic` command,
 Go-shaped typed signatures (balanced receiver, parameter and type-parameter
 text, a result type or parenthesized result list), and blocks as balanced
 bare braces around nested items.
 
-Three nonterminals are bound to Go code, listed in `OpaqueRules` and declared
+Four nonterminals are bound to Go code, listed in `OpaqueRules` and declared
 as external `? ... ?` productions in the EBNF. `bash-fragment` consumes
 ordinary Bash text up to the next delta-owned boundary and
 supplies the boundaries the base grammar defines: `#` comments at word
@@ -36,7 +36,9 @@ the fragment. The EBNF's other externals are the byte alphabet (`letter`,
 `digit`, `space`, `any_but_newline`, ...).
 
 `command-start` consumes nothing: under a decorator stack it checks that a
-command begins there, or that the file ends there. A compound command under a
+command begins there, or that the file or a list of commands ends there.
+`list-close` does the same for a last decorator on the line where its list
+ends, as in `(work; @ensure(CHECK))`. A compound command under a
 bare `@name()` is not a decorated command: Bash reads the two as a function.
 
 `fence-lexeme` is the third external, and is deliberately lexical rather than

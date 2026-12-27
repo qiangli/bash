@@ -2049,9 +2049,7 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		p.command(cmd.Call, nil)
 	case *BashPPDecorated:
 		if cmd.Stmt == nil {
-			last := cmd.Decorators[len(cmd.Decorators)-1]
-			p.bashppDecorators(cmd.Decorators, last.Pos())
-			p.wroteSemi = last.Semicolon.IsValid() || p.minify || p.singleLine
+			p.bashppDecorators(cmd.Decorators, Pos{})
 			break
 		}
 		p.bashppDecorators(cmd.Decorators, cmd.Stmt.Pos())
@@ -2470,11 +2468,17 @@ func (p *Printer) bashppDecorators(decorators []*BashPPDecorator, target Pos) {
 	}
 }
 
+// bashppDecoratorEnd ends the line of a decorator. A target that is not valid
+// means that nothing stands below the last one: what ends the list then writes
+// its own `;`, `;;` or `)`.
 func (p *Printer) bashppDecoratorEnd(decorators []*BashPPDecorator, i int, target Pos) {
 	p.wantSpace = spaceRequired
 	next := target
 	if i+1 < len(decorators) {
 		next = decorators[i+1].Pos()
+	} else if !target.IsValid() {
+		p.comments(decorators[i].Comments...)
+		return
 	}
 	if decorators[i].Semicolon.IsValid() || p.minify || p.singleLine {
 		p.writeLit(";")

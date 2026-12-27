@@ -58,9 +58,12 @@ embed-line ::= "embed" space format-name space embed-path fence-tail maybe-space
 # ---- decorators: a stack above a function declaration or a command ----
 decorator-head ::= "@" selector "("
 decorator ::= decorator-head paren-text ")"
-# A decorator commits at `@name(` and must end its line, or end at `;`.
+# A decorator commits at `@name(` and must end its line, or end at `;`
+# or where a list of commands ends.
 decorator-line ::= decorator maybe-space comment? "\n" skip-line* | decorator maybe-space ";" maybe-space comment? ("\n" skip-line*)?
-decorated-decl ::= (maybe-space decorator-line)+ maybe-space (function-decl | command-start)
+decorated-decl ::= (maybe-space decorator-line)+ maybe-space (function-decl | command-start) | (maybe-space decorator-line)* maybe-space decorator maybe-space list-close
+# Consumes nothing. The interpreter checks that a list of commands ends here with `)`, `;;`, `;&` or a backquote.
+list-close ::= ""
 # Consumes nothing. The interpreter checks that a command begins here, or that
 # the file or a list of commands ends here (`}`, `)`, `fi`, `done`, ...) and the last decorator is not a bare `@name()`.
 command-start ::= ""

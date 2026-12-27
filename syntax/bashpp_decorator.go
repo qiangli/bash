@@ -92,10 +92,12 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt, binCmd bool) bool {
 		case _Newl:
 			for p.got(_Newl) {
 			}
-		case _EOF:
 		default:
-			txn.rollback(p)
-			return false
+			// A list may end on the same line, as in `$(cmd; @ensure(CHECK))`.
+			if p.tok == _LitWord || !p.bashppListEnd() {
+				txn.rollback(p)
+				return false
+			}
 		}
 		decorator.Comments, p.accComs = p.accComs, nil
 		decorators = append(decorators, decorator)
