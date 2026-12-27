@@ -92,7 +92,9 @@ func TestBashPPDecoratorWholeStackFallback(t *testing.T) {
 		"@one(x)\n&& a\n",
 		"@one(x) echo nope\n",
 		"@one(x)\n@two()\n",
-		"f() {\n@one(x)\n}\n",
+		"f() {\n@one()\n}\n",
+		"@one(x)\n)\n",
+		"@one(x)\n;;\n",
 		"@one(bad:)\nfunc f() {}\n",
 	} {
 		bash, bashErr := syntax.NewParser(syntax.Variant(syntax.LangBash), syntax.KeepComments(true)).Parse(strings.NewReader(src), "")
@@ -158,7 +160,7 @@ func TestBashPPDecoratorMinify(t *testing.T) {
 	}
 }
 
-// A stack above a command holds that command: a whole pipe, not what follows it.
+// A stack above a command holds that command: the whole line, not the next one.
 func TestBashPPDecoratorAboveCommand(t *testing.T) {
 	for _, c := range []struct{ src, body, rest string }{
 		{"@one(x)\n@two()\n\n# why\necho a >b\necho after\n", "echo a >b", "echo after"},
@@ -168,6 +170,9 @@ func TestBashPPDecoratorAboveCommand(t *testing.T) {
 		{"@one(x)\nif a; then b; fi | c\n", "if a; then b; fi | c", ""},
 		{"@one(x)\nfor i in 1; do break; done\n", "for i in 1; do break; done", ""},
 		{"@one(x)\nv=1\n", "v=1", ""},
+		{"@one(x)\na && b | c || d\ne\n", "a && b | c || d", "e"},
+		{"@one(x)\n! a && b\n", "! a && b", ""},
+		{"@one(x)\na &&\n  b # why\ne\n", "a && b", "e"},
 		{"@one(x)\n(a; b) >c\n", "(a; b) >c", ""},
 		{"@one(x)\n\"$a\" b\n", "\"$a\" b", ""},
 		{"@one(x)\n>c\n", ">c", ""},
@@ -204,6 +209,56 @@ func TestBashPPDecoratorAboveCommand(t *testing.T) {
 		}
 		if c.rest != "" && (len(file.Stmts) != 2 || print(file.Stmts[1]) != c.rest) {
 			t.Errorf("%q: lost what follows", c.src)
+		}
+	}
+}
+
+// A stack may stand last in any list, and nowhere where no list ends.
+func TestBashPPDecoratorAtListEnd(t *testing.T) {
+	for _, c := range []struct {
+		src string
+		ok  bool
+	}{
+		{"{\na\n@one(x)\n}\n", true},
+		{"{ a; @one(x); }; b\n", true},
+		{"v=$(\na\n@one(x)\n); b\n", true},
+		{"(@one(x); ); b\n", true},
+		{"a <(b; @one(x); ); b\n", true},
+		{"f() {\na\n@one(x)\n@two(y) # why\n}\n", true},
+		{"(\na\n@one(x)\n)\n", true},
+		{"v=$(\na\n@one(x)\n)\n", true},
+		{"v=`\na\n@one(x)\n`\n", true},
+		{"if a; then\n@one(x)\nelif b; then\nb\n@one(x)\nelse\n@one(x)\nfi\n", true},
+		{"while a; do\nb\n@one(x)\ndone\n", true},
+		{"case a in\nb)\nb\n@one(x)\n;;\nc) c; @one(x);;\nesac\n", false},
+		{"case a in\nb)\nb\n@one(x)\n;;\nc) c; @one(x)\nesac\n", true},
+		{"{\n@one(x)\nfi\n}\n", false},
+		{"@one(x)\n}\n", false},
+		{"a | @one(x)\nb | c && d\n", true},
+	} {
+		file, err := syntax.NewParser(syntax.Variant(syntax.LangBashPP), syntax.KeepComments(true)).Parse(strings.NewReader(c.src), "")
+		if (err == nil) != c.ok {
+			t.Errorf("%q: %v", c.src, err)
+		}
+		if err != nil {
+			continue
+		}
+		for _, o := range []syntax.PrinterOption{syntax.Indent(0), syntax.SingleLine(true), syntax.Minify(true)} {
+			var once, twice strings.Builder
+			if err := syntax.NewPrinter(o).Print(&once, file); err != nil {
+				t.Fatal(err)
+			}
+			again, err := syntax.NewParser(syntax.Variant(syntax.LangBashPP), syntax.KeepComments(true)).Parse(strings.NewReader(once.String()), "")
+			if err != nil {
+				t.Errorf("%q printed as %q: %v", c.src, once.String(), err)
+				continue
+			}
+			if err := syntax.NewPrinter(o).Print(&twice, again); err != nil {
+				t.Fatal(err)
+			}
+			if once.String() != twice.String() || strings.Count(once.String(), "@") != strings.Count(c.src, "@") {
+				t.Errorf("%q printed as %q and then as %q", c.src, once.String(), twice.String())
+			}
 		}
 	}
 }

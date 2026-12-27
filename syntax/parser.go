@@ -2894,6 +2894,24 @@ func (p *Parser) getStmt(readEnd, binCmd, fnBody bool) *Stmt {
 	if fnBody {
 		return s
 	}
+	if s = p.andOrList(s, binCmd); s == nil {
+		return nil
+	}
+	if readEnd {
+		p.stmtTerm(s)
+	}
+	if len(p.accComs) > 0 && !binCmd && !fnBody {
+		c := p.accComs[0]
+		if c.Pos().Line() == s.End().Line() {
+			s.Comments = append(s.Comments, c)
+			p.accComs = p.accComs[1:]
+		}
+	}
+	return s
+}
+
+// andOrList reads what follows s in a list of && and ||.
+func (p *Parser) andOrList(s *Stmt, binCmd bool) *Stmt {
 	// instead of using recursion, iterate manually
 	for p.tok == andAnd || p.tok == orOr {
 		if binCmd {
@@ -2920,16 +2938,6 @@ func (p *Parser) getStmt(readEnd, binCmd, fnBody bool) *Stmt {
 		s = &Stmt{Position: s.Position}
 		s.Cmd = b
 		s.Comments, b.X.Comments = b.X.Comments, nil
-	}
-	if readEnd {
-		p.stmtTerm(s)
-	}
-	if len(p.accComs) > 0 && !binCmd && !fnBody {
-		c := p.accComs[0]
-		if c.Pos().Line() == s.End().Line() {
-			s.Comments = append(s.Comments, c)
-			p.accComs = p.accComs[1:]
-		}
 	}
 	return s
 }
@@ -2965,7 +2973,7 @@ func (p *Parser) gotStmtPipe(s *Stmt, binCmd bool) *Stmt {
 		if p.lang.in(LangBashPP) && (p.bashppLabel(s) || p.bashppKeywordStatement(s)) {
 			break
 		}
-		if p.lang.in(LangBashPP) && strings.HasPrefix(p.val, "@") && p.bashppDecoratedDecl(s) {
+		if p.lang.in(LangBashPP) && strings.HasPrefix(p.val, "@") && p.bashppDecoratedDecl(s, binCmd) {
 			break
 		}
 		if p.lang.in(LangBashPP) && p.pos.Col() == 1 && RecognizeStartSite(p.val).Site == StartSource {

@@ -62,7 +62,7 @@ decorator ::= decorator-head paren-text ")"
 decorator-line ::= decorator maybe-space comment? "\n" skip-line* | decorator maybe-space ";" maybe-space comment? ("\n" skip-line*)?
 decorated-decl ::= (maybe-space decorator-line)+ maybe-space (function-decl | command-start)
 # Consumes nothing. The interpreter checks that a command begins here, or that
-# the file ends here and the last decorator is not a bare `@name()`.
+# the file or a list of commands ends here (`}`, `)`, `fi`, `done`, ...) and the last decorator is not a bare `@name()`.
 command-start ::= ""
 function-decl ::= typed-func | typed-method | agentic-shell-func | agentic-typed-func | agentic-typed-method | shell-function
 # `@name()` followed by a compound body is Bash's own definition of a function named `@name`.

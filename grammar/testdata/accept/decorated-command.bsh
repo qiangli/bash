@@ -4,3 +4,19 @@ echo done
 @ensure("test -s out"); sort in |
   uniq > out
 echo after
+f() {
+  sort list >report
+  @ensure("test -s report")
+}
+case $1 in
+  a)
+    f
+    @ensure("test -s report") # last in its case
+    ;;
+esac
+(
+  f
+  @ensure("test -s report")
+)
+@ensure("test -s report")
+sort list >report && echo sorted || exit 1

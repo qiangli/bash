@@ -667,6 +667,7 @@ func (p *Printer) rightParen(pos Pos) {
 		p.newlines(pos)
 	}
 	p.w.WriteByte(')')
+	p.wroteSemi = false // it was the one of the last command inside
 	p.wantSpace = spaceRequired
 }
 
@@ -683,6 +684,7 @@ func (p *Printer) semiRsrv(s string, pos Pos) {
 	}
 	p.w.WriteString(s)
 	p.wantSpace = spaceRequired
+	p.wroteSemi = false // it was the one of the last command inside
 }
 
 func (p *Printer) flushComments() {
@@ -2047,7 +2049,9 @@ func (p *Printer) command(cmd Command, redirs []*Redirect) (startRedirs int) {
 		p.command(cmd.Call, nil)
 	case *BashPPDecorated:
 		if cmd.Stmt == nil {
-			p.bashppDecorators(cmd.Decorators, cmd.Decorators[len(cmd.Decorators)-1].Pos())
+			last := cmd.Decorators[len(cmd.Decorators)-1]
+			p.bashppDecorators(cmd.Decorators, last.Pos())
+			p.wroteSemi = last.Semicolon.IsValid() || p.minify || p.singleLine
 			break
 		}
 		p.bashppDecorators(cmd.Decorators, cmd.Stmt.Pos())

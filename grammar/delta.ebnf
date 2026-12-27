@@ -56,7 +56,7 @@ decorator          = decorator_head, paren_text, ")" ;
 (* A decorator commits at "@name(" and must end its line, or end at ";". *)
 decorator_line     = decorator, maybe_space, [ comment ], "\n", { skip_line } | decorator, maybe_space, ";", maybe_space, [ comment ], [ "\n", { skip_line } ] ;
 decorated_decl     = maybe_space, decorator_line, { maybe_space, decorator_line }, maybe_space, ( function_decl | command_start ) ;
-command_start      = ? nothing consumed, but a command begins here, or the file ends here ? ;
+command_start      = ? nothing consumed, but a command begins here, or the file or a list of commands ends here ? ;
 function_decl      = typed_func | typed_method | agentic_shell_func | agentic_typed_func | agentic_typed_method | shell_function ;
 (* "@name()" followed by a compound body is Bash's own definition of a function named "@name". *)
 at_function        = "@", selector, "(", maybe_space, ")", header_end, block ;

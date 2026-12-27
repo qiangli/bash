@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -668,12 +670,16 @@ var notCommand = map[string]bool{
 }
 
 // commandStart checks that a command begins under a decorator stack, or that
-// the file ends there, and consumes nothing.
+// the file or a list ends there, and consumes nothing.
 func commandStart(m *matcher, pos int) (int, bool) {
 	src := strings.TrimLeft(m.src[pos:], " \t")
 	bare, apart := bareHead(m, pos)
-	if src == "" { // checks at the end of a file, but not a bare `@name()`
-		return pos, !bare
+	word := src
+	if end := strings.IndexAny(src, " \t\n;&|()<>"); end >= 0 {
+		word = src[:end]
+	}
+	if src == "" || src[0] == ')' && openParen(m.src[:pos]) || (strings.HasPrefix(src, ";;") || strings.HasPrefix(src, ";&")) && opened(m.src[:pos], listEnd["esac"]) || opened(m.src[:pos], listEnd[word]) {
+		return pos, !bare // checks at the end of a file or a list, but not a bare `@name()`
 	}
 	if strings.ContainsRune(";&|)\n#", rune(src[0])) {
 		return pos, false
@@ -683,14 +689,40 @@ func commandStart(m *matcher, pos int) (int, bool) {
 			return pos, false
 		}
 	}
-	word := src
-	if end := strings.IndexAny(src, " \t\n;&|()<>"); end >= 0 {
-		word = src[:end]
-	}
 	if bare && !apart && (compound[word] || src[0] == '(') {
 		return pos, false // Bash reads the two as a function `@name`
 	}
 	return pos, !notCommand[word]
+}
+
+// openParen reports whether src has a "(" that is not of a decorator. Whether it
+// is still open is for the parser to say: a case pattern has a ")" of its own.
+func openParen(src string) bool {
+	return strings.Contains(decoratorHead.ReplaceAllString(src, ""), "(")
+}
+
+var decoratorHead = regexp.MustCompile(`@[A-Za-z_][\w.]*\(`)
+
+// listEnd are the words that end a list of commands, with those that open one.
+var listEnd = map[string][]string{
+	"}": {"{"}, "then": {"if"}, "elif": {"if"}, "else": {"if"}, "fi": {"if"},
+	"do": loops, "done": loops, "esac": {"case"},
+}
+
+var loops = []string{"for", "while", "until", "select"}
+
+// opened reports whether src has one of the words. Which of them is closed is
+// for the parser to say.
+func opened(src string, words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	for _, field := range strings.FieldsFunc(src, func(r rune) bool { return strings.ContainsRune(" \t\n;&|()", r) }) {
+		if slices.Contains(words, field) {
+			return true
+		}
+	}
+	return false
 }
 
 var compound = map[string]bool{"{": true, "[[": true, "if": true, "for": true, "while": true, "until": true, "case": true, "select": true}

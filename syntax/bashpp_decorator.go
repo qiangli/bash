@@ -9,7 +9,7 @@ import "strings"
 // declaration, or the command it stands above, in one transaction. Any
 // unsupported argument, missing separator or other target restores the ordinary
 // Bash parse byte for byte.
-func (p *Parser) bashppDecoratedDecl(s *Stmt) bool {
+func (p *Parser) bashppDecoratedDecl(s *Stmt, binCmd bool) bool {
 	if p.tok != _LitWord || !strings.HasPrefix(p.val, "@") || p.r != '(' {
 		return false
 	}
@@ -91,9 +91,9 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt) bool {
 		break
 	}
 
-	// Checks at the end of a file, with nothing below them, are made there. `@name()` alone stays the
-	// head of a Bash function without a body.
-	if p.tok == _EOF && len(decorators[len(decorators)-1].Args) > 0 {
+	// Checks at the end of a file or of a list, with nothing below them, are made there. `@name()`
+	// alone stays the head of a Bash function without a body.
+	if p.bashppListEnd() && len(decorators[len(decorators)-1].Args) > 0 {
 		txn.commit(p)
 		s.Cmd = &BashPPDecorated{Decorators: decorators}
 		return true
@@ -118,6 +118,14 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt) bool {
 		txn.rollback(p)
 		return false
 	default:
+		// The whole line below: `a && b` is one thing to who writes a check above it.
+		if !binCmd {
+			probe = p.andOrList(probe, false)
+			if probe == nil || p.err != nil {
+				txn.rollback(p)
+				return false
+			}
+		}
 		txn.commit(p)
 		s.Cmd = &BashPPDecorated{Decorators: decorators, Stmt: probe}
 		return true
@@ -127,9 +135,30 @@ func (p *Parser) bashppDecoratedDecl(s *Stmt) bool {
 	return true
 }
 
+// bashppListEnd reports whether a list of commands ends here. Whether this end
+// belongs to the construct around it is for the parser of that to say.
+func (p *Parser) bashppListEnd() bool {
+	switch p.tok {
+	case _EOF:
+		return true
+	case rightParen:
+		return p.quote == subCmd
+	case bckQuote:
+		return p.backquoteEnd()
+	case dblSemicolon, semiAnd, dblSemiAnd, semiOr:
+		return p.quote == switchCase
+	case _LitWord:
+		switch p.val {
+		case "}", "then", "elif", "else", "fi", "do", "done", "esac":
+			return true
+		}
+	}
+	return false
+}
+
 // BashPPDecorated is a command under a decorator stack: the decorators hold for
-// that command, which runs where it stands, in the current shell. Stmt is nil
-// for a stack at the end of a file.
+// that line, `&&` and `||` included, which runs where it stands, in the current
+// shell. Stmt is nil for a stack at the end of a file or of a list.
 type BashPPDecorated struct {
 	Decorators []*BashPPDecorator
 	Stmt       *Stmt
