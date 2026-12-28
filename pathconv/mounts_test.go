@@ -409,3 +409,12 @@ func TestToOSModeEncodesSpecialChars(t *testing.T) {
 		t.Errorf("FromOSMode decodes = %q", got)
 	}
 }
+
+func TestNativePathMountsPreservesNetworkPaths(t *testing.T) {
+	m := NewMounts(`C:\mounted root`, nil, `C:\Temp`)
+	for _, value := range []string{`//server/share/Users/x`, `\\server\share\Users\x`} {
+		if got := NativePathMounts(m, value); got != value {
+			t.Errorf("network path %q = %q", value, got)
+		}
+	}
+}

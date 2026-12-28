@@ -330,7 +330,7 @@ func SplitPathList(v string, windows bool) []string {
 // NTFS-forbidden characters in the remainder encoded as [EncodeSpecialMode]
 // does. With a nil table it is exactly [NativePath].
 func NativePathMounts(m *Mounts, value string) string {
-	if len(value) < 2 || value[0] != '/' || strings.Contains(value, ":") {
+	if len(value) < 2 || value[0] != '/' || strings.HasPrefix(value, "//") || strings.Contains(value, ":") {
 		return value
 	}
 	// An explicit mount beats the drive forms, and the drive forms beat the

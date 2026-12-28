@@ -73,6 +73,14 @@ func nativeChildEnv(m *Mounts, env []string, windows, goPaths bool) []string {
 		} else if strings.EqualFold(name, "PATH") {
 			converted = NativeExecPathListMounts(m, value)
 		} else if strings.EqualFold(name, "TMP") || strings.EqualFold(name, "TEMP") || strings.EqualFold(name, "USERPROFILE") {
+			// TMP and TEMP are Windows' own variables, not shell text: every
+			// native program reads them to find the temp directory, this
+			// shell included (os.TempDir backs the /tmp mount). Handing a
+			// child the shell's spelling makes ITS /tmp resolve to a
+			// drive-relative \tmp that does not exist, which took 15
+			// fixtures with it. The POSIX spelling belongs in TMPDIR, which
+			// the shell owns and passes through untouched. USERPROFILE is
+			// the same kind of variable: podman panicked on /c/Users/x.
 			converted = NativePathMounts(m, value)
 		} else {
 			continue

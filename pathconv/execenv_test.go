@@ -36,3 +36,11 @@ func TestNativeGoEnvironment(t *testing.T) {
 		t.Fatalf("non-Windows=%q", got)
 	}
 }
+
+func TestNativeGoEnvironmentPreservesNetworkPaths(t *testing.T) {
+	mounts := NewMounts(`C:\root`, nil, `C:\Temp`)
+	env := []string{"APPDATA=//server/share/User Name", `LOCALAPPDATA=\\server\share\User Name`, "HOME=//server/share/home"}
+	if got := NativeGoEnvMountsMode(mounts, env, true); !reflect.DeepEqual(got, env) {
+		t.Fatalf("network environment=%q want %q", got, env)
+	}
+}

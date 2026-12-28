@@ -230,3 +230,37 @@ func TestGoToolWindowsGoEnvFileUsesNativePath(t *testing.T) {
 		t.Fatalf("GOFLAGS=%q, want %q", got, "-trimpath")
 	}
 }
+
+func TestGoProgramWindowsCacheKeyUsesConvertedPaths(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.invalid/cache\n\ngo 1.25\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, e := range os.Environ() {
+		k, _, _ := strings.Cut(e, "=")
+		if !strings.EqualFold(k, "GOPATH") {
+			env = append(env, e)
+		}
+	}
+	env = append(env, "GOPATH=/c/cache key")
+	g := Go{Environment: &EnvironmentPlan{Executable: exe, Root: root, Dir: root, Env: env}}
+	cache := goProgramCache(t.TempDir())
+	const source = "package main\nfunc main() {}\n"
+	first, ok := g.programInputs(context.Background(), cache, root, source)
+	if !ok {
+		t.Fatal("cannot determine first cache key")
+	}
+	g.Environment.Env[len(env)-1] = `GOPATH=C:\cache key`
+	second, ok := g.programInputs(context.Background(), cache, root, source)
+	if !ok {
+		t.Fatal("cannot determine second cache key")
+	}
+	if first != second {
+		t.Error("equivalent Go paths produced different cache keys")
+	}
+}

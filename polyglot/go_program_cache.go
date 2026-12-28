@@ -262,7 +262,7 @@ func (g Go) programInputs(ctx context.Context, cache goProgramCache, root, sourc
 		return "", false
 	}
 	add("go env -w", string(settings))
-	env := slices.Clone(g.Environment.Env)
+	env := goGuestEnv(g.Environment.Env)
 	sort.Strings(env)
 	for _, entry := range env {
 		name, value, _ := strings.Cut(entry, "=")
