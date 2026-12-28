@@ -3,6 +3,7 @@
 package polyglot
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -49,5 +50,26 @@ func TypedHome() string { home, _ := os.UserHomeDir(); return home }`
 	}
 	if values["CUSTOM_PATH"] != shellPath {
 		t.Errorf("CUSTOM_PATH = %q, want unchanged %q", values["CUSTOM_PATH"], shellPath)
+	}
+}
+
+func TestGoProgramWindowsNativeEnvironment(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.invalid/probe\n\ngo 1.25\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const source = `package main
+import ("fmt"; "os")
+func main() { home, _ := os.UserHomeDir(); fmt.Print(home) }`
+	const shellHome = "/c/Users/Example Person"
+	env := append(os.Environ(), "USERPROFILE="+shellHome)
+	guest := Go{Environment: &EnvironmentPlan{Root: root, Dir: root, Env: os.Environ()}, Cwd: func() string { return root }, Env: func() []string { return env }}
+	var out, stderr bytes.Buffer
+	status, err := guest.RunProgram(context.Background(), source, nil, nil, &out, &stderr)
+	if err != nil || status != 0 {
+		t.Fatalf("program: status=%d err=%v stderr=%s", status, err, stderr.String())
+	}
+	if want := filepath.Clean(`C:\Users\Example Person`); filepath.Clean(out.String()) != want {
+		t.Errorf("program home = %q, want %q", out.String(), want)
 	}
 }

@@ -128,9 +128,11 @@ func (g Go) RunProgram(ctx context.Context, source string, args []string, stdin 
 	if g.Cwd != nil {
 		run.Dir = g.Cwd()
 	}
+	environ := os.Environ()
 	if g.Env != nil {
-		run.Env = g.Env()
+		environ = g.Env()
 	}
+	run.Env = goGuestEnv(environ)
 	run.Stdin, run.Stdout, run.Stderr = stdin, stdout, stderr
 	if err := run.Run(); err != nil {
 		return goProcessStatus(err)
