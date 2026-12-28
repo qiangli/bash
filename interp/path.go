@@ -88,29 +88,7 @@ func shellPathFromOSMode(path string, windows bool) string {
 // /p converts the value as a single path, /l as a path list (a :-separated
 // shell-form list becomes ;-separated native). Names are matched
 // case-insensitively; an entry without a supported flag is ignored.
-func parseBashyEnv(spec string) map[string]byte {
-	var m map[string]byte
-	for entry := range strings.SplitSeq(spec, ":") {
-		name, flags, ok := strings.Cut(entry, "/")
-		if !ok || name == "" {
-			continue
-		}
-		var flag byte
-		switch {
-		case strings.ContainsRune(flags, 'l'):
-			flag = 'l'
-		case strings.ContainsRune(flags, 'p'):
-			flag = 'p'
-		default:
-			continue
-		}
-		if m == nil {
-			m = make(map[string]byte)
-		}
-		m[strings.ToUpper(name)] = flag
-	}
-	return m
-}
+func parseBashyEnv(spec string) map[string]byte { return pathconv.ParseBashyEnv(spec) }
 
 // nativeExecEnv prepares a child's environment on Windows. Only PATH is
 // converted by default — each element becomes a native directory, because
@@ -164,75 +142,17 @@ func nativeExecEnvForChildMountsMode(m *pathconv.Mounts, env []string, windows, 
 
 // nativeExecEnvMountsMode is [nativeExecEnvMode] with an explicit mount
 // table, so the virtual root (/bin, /tmp) can be exercised on any host.
-// windowsHostTempEnv reports the host's own directory variables: TMP and
-// TEMP, which os.TempDir consults, and USERPROFILE, which os.UserHomeDir
-// and Windows programs such as podman read as the home directory.
-func windowsHostTempEnv(name string) bool {
-	return strings.EqualFold(name, "TMP") || strings.EqualFold(name, "TEMP") ||
-		strings.EqualFold(name, "USERPROFILE")
-}
-
 func nativeExecEnvMountsMode(m *pathconv.Mounts, env []string, windows bool) []string {
+	result := pathconv.NativeExecEnvMountsMode(m, env, windows)
 	if !windows {
-		return env
+		return result
 	}
-	var bashyEnv map[string]byte
-	for _, kv := range env {
-		if name, value, ok := strings.Cut(kv, "="); ok && strings.EqualFold(name, "BASHYENV") {
-			bashyEnv = parseBashyEnv(value)
-			break
-		}
+	// The interpreter alone carries case-colliding shell names to children.
+	if marker := casedEnvMarker(result); marker != "" {
+		result = append([]string(nil), result...)
+		result = setExecEnvValue(result, bashyCasedEnv, marker)
 	}
-	var out []string
-	for i, kv := range env {
-		name, value, ok := strings.Cut(kv, "=")
-		if !ok || value == "" {
-			continue
-		}
-		var conv string
-		if flag, listed := bashyEnv[strings.ToUpper(name)]; listed {
-			if flag == 'l' {
-				conv = pathconv.NativePathList(value)
-			} else {
-				conv = pathconv.NativePath(value)
-			}
-		} else if strings.EqualFold(name, "PATH") {
-			conv = nativeExecPathListMounts(m, value)
-		} else if windowsHostTempEnv(name) {
-			// TMP and TEMP are Windows' own variables, not shell text: every
-			// native program reads them to find the temp directory, this
-			// shell included (os.TempDir backs the /tmp mount). Handing a
-			// child the shell's spelling makes ITS /tmp resolve to a
-			// drive-relative \tmp that does not exist, which took 15
-			// fixtures with it. The POSIX spelling belongs in TMPDIR, which
-			// the shell owns and passes through untouched. USERPROFILE is
-			// the same kind of variable: podman panicked on /c/Users/x.
-			conv = pathconv.NativePathMounts(m, value)
-		} else {
-			continue
-		}
-		if conv == value {
-			continue
-		}
-		if out == nil {
-			out = append([]string(nil), env...)
-		}
-		out[i] = name + "=" + conv
-	}
-	res := env
-	if out != nil {
-		res = out
-	}
-	// Exported names that collide under Windows' case folding cannot all
-	// survive os/exec's dedupe, so the full case-sensitive set rides along
-	// in [bashyCasedEnv] for a child shell to restore.
-	if marker := casedEnvMarker(res); marker != "" {
-		if out == nil {
-			res = append([]string(nil), env...)
-		}
-		res = setExecEnvValue(res, bashyCasedEnv, marker)
-	}
-	return res
+	return result
 }
 
 // nativeExecPathListMounts converts each element of the shell's PATH to
@@ -242,10 +162,7 @@ func nativeExecEnvMountsMode(m *pathconv.Mounts, env []string, windows bool) []s
 // directories, and the result is ';'-separated. Other elements stay as
 // they are.
 func nativeExecPathListMounts(m *pathconv.Mounts, value string) string {
-	if !strings.Contains(value, "/") {
-		return value
-	}
-	return pathconv.NativePathListMounts(m, value)
+	return pathconv.NativeExecPathListMounts(m, value)
 }
 
 // decodeDirEntries hands globbing the POSIX spelling of directory entries
