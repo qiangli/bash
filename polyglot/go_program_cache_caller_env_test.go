@@ -70,8 +70,8 @@ func main() { fmt.Print(os.Getenv("BASHPP_CALLER_PROBE") + "|" + os.Getenv("__BP
 	}
 }
 
-// Review 1 §6: splitting Start/Wait across startProgram and RunProgram must
-// not lose the program's real exit status.
+// Splitting Start/Wait across startProgram and RunProgram must not lose the
+// program's real exit status.
 func TestGoProgramRunReportsNonZeroExit(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go unavailable")
@@ -91,9 +91,9 @@ func main() { os.Exit(3) }`
 	}
 }
 
-// Review 1 §6: a program killed from outside (the reader leaving, the way a
-// stopped Today refresh does) must report a failure status, not hang
-// RunProgram and not surface as an unhandled Go error.
+// A program killed from outside (the reader leaving, the way a stopped
+// Today refresh does) must report a failure status, not hang RunProgram and
+// not surface as an unhandled Go error.
 func TestGoProgramRunReportsKilledProgram(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go unavailable")
@@ -150,8 +150,8 @@ func main() {
 	}
 }
 
-// Review 1 §6: RunProgram must wire the caller's stdin through to the
-// program, cached run or not.
+// RunProgram must wire the caller's stdin through to the program, cached
+// run or not.
 func TestGoProgramRunPassesStdin(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go unavailable")
@@ -181,8 +181,8 @@ func main() { _, _ = io.Copy(os.Stdout, os.Stdin) }`
 	}
 }
 
-// Review 1 §6: a cached run must use each caller's own working directory,
-// not the directory the first build happened to run with.
+// A cached run must use each caller's own working directory, not the
+// directory the first build happened to run with.
 func TestGoProgramRunUsesCallersWorkingDirectory(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go unavailable")

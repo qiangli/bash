@@ -365,7 +365,7 @@ func sameFile(a, b string) bool {
 }
 
 // fileIdentity names a tool's file by content, so a replacement that keeps
-// the same path, size and modification time (a trojan, or an in-place
+// the same path, size and modification time (a planted file, or an in-place
 // upgrade that happens to match) still changes the answer.
 //
 // This hashes go/compile/link (and CC/CXX) again on every call, twice for a

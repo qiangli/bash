@@ -337,9 +337,8 @@ func TestGoProgramKeyFollowsBuildInputs(t *testing.T) {
 	compiled("local replacement again", 1, standInSource)
 }
 
-// Review 1 §1: the key must also cover what selects and launches the
-// interpreter and where its module file actually is, not only what goes into
-// the build.
+// The key must also cover what selects and launches the interpreter and
+// where its module file actually is, not only what goes into the build.
 func TestGoProgramKeyFollowsLauncherAndModuleFile(t *testing.T) {
 	page := newStandInPage(t)
 	g, _ := standInRunnerFor(t, page)
@@ -358,10 +357,8 @@ func TestGoProgramKeyFollowsLauncherAndModuleFile(t *testing.T) {
 	g.Environment.ExecutableArgs = nil
 	compiled("back to the original args, cached", 0)
 
-	// Review 4 #2: joining ExecutableArgs with a fixed separator let two
-	// different argument lists share a key ("a\x1fb" vs "a","b"), and []
-	// shared a key with [""]; quoting each argument on its own keeps them
-	// apart.
+	// Each argument quoted on its own keeps "a\x1fb" apart from "a","b", and
+	// [] apart from [""], which joining by a fixed separator would not.
 	g.Environment.ExecutableArgs = []string{"a\x1fb"}
 	compiled("one argument containing the old separator", 1)
 	g.Environment.ExecutableArgs = []string{"a", "b"}
@@ -402,9 +399,8 @@ func TestGoProgramKeyFollowsLauncherAndModuleFile(t *testing.T) {
 	compiled("vendor beside the module file: still never cached", 1)
 }
 
-// Review 1 §1: a toolchain file that keeps its size and modification time
-// but not its content must not be mistaken for the one the key was built
-// from.
+// A toolchain file that keeps its size and modification time but not its
+// content must not be mistaken for the one the key was built from.
 func TestFileIdentityFollowsContentNotSizeOrModTime(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tool")
@@ -459,10 +455,10 @@ func TestGoProgramWorkFolderSweep(t *testing.T) {
 	}
 }
 
-// Review 4 #3: the go env -json probe's own scratch folder took no lock, so
-// sweep could remove one still in use by a slow or stalled probe exactly as
-// it would an abandoned one. It must be locked like a run- work folder, so
-// sweep leaves it alone for as long as the probe holds it.
+// The go env -json probe's own scratch folder must be locked like a run-
+// work folder, so sweep (which only removes a folder whose lock it can
+// still take) leaves one still in use by a slow or stalled probe alone,
+// rather than removing it exactly as it would an abandoned one.
 func TestGoProgramEnvScratchSurvivesSweepWhileHeld(t *testing.T) {
 	page := newStandInPage(t)
 	_, cache := standInRunnerFor(t, page)
@@ -491,12 +487,14 @@ func TestGoProgramEnvScratchSurvivesSweepWhileHeld(t *testing.T) {
 	}
 }
 
-// Review 1 §2: without a usable cache folder, newWork's fallback must still
-// find and remove a killed run's folder, the same as a cache-backed one does,
-// instead of leaking into the caller's TMPDIR forever.
+// Without a usable cache folder, newWork's fallback must still find and
+// remove a killed run's folder, the same as a cache-backed one does, instead
+// of leaking into the caller's TMPDIR forever.
 func TestGoProgramFallbackWorkIsSweptAfterAKill(t *testing.T) {
 	parent := t.TempDir()
-	t.Setenv("TMPDIR", parent)
+	for _, name := range []string{"TMPDIR", "TEMP", "TMP"} {
+		t.Setenv(name, parent)
+	}
 	live, release, err := newFallbackWork()
 	if err != nil {
 		t.Fatal(err)
@@ -529,15 +527,17 @@ func TestGoProgramFallbackWorkIsSweptAfterAKill(t *testing.T) {
 	}
 }
 
-// Review 4 #1: once the cache is usable again, nothing else ever revisits a
-// fallback folder a run left behind during a period the cache could not be
-// used; startProgram's own cache-available path must sweep it too.
+// Once the cache is usable again, nothing else ever revisits a fallback
+// folder a run left behind during a period the cache could not be used;
+// startProgram's own cache-available path must sweep it too.
 func TestGoProgramCacheSweepsLeftoverFallbackWork(t *testing.T) {
 	page := newStandInPage(t)
 	g, _ := standInRunnerFor(t, page)
 
 	parent := t.TempDir()
-	t.Setenv("TMPDIR", parent)
+	for _, name := range []string{"TMPDIR", "TEMP", "TMP"} {
+		t.Setenv(name, parent)
+	}
 	dead := filepath.Join(parent, goProgramFallbackPrefix+"dead")
 	if err := os.MkdirAll(filepath.Join(dead, "tmp", "go-build1"), 0o700); err != nil {
 		t.Fatal(err)
