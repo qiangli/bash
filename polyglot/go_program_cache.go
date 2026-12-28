@@ -83,6 +83,10 @@ func (g Go) startProgram(ctx context.Context, root, source string, args []string
 	key, inputs := "", ""
 	if cache != "" {
 		cache.sweep()
+		// A run made while the cache was unusable left its work folder under
+		// os.TempDir() instead (newFallbackWork); once the cache is back,
+		// nothing else ever revisits that folder, so sweep it from here too.
+		sweepFallbackWork(os.TempDir(), time.Now())
 		var ok bool
 		if inputs, ok = g.programInputs(ctx, cache, root, source); ok {
 			sum := sha256.Sum256([]byte(inputs))
@@ -239,7 +243,15 @@ func (g Go) programInputs(ctx context.Context, cache goProgramCache, root, sourc
 	add("modfile", modFile)
 	add("go.mod", string(mod))
 	add("go.sum", string(sum))
-	add("args", strings.Join(g.Environment.ExecutableArgs, "\x1f"))
+	// Each argument quoted on its own, not joined by a separator: a quoted
+	// string's only unescaped quote characters are its own delimiters, so
+	// concatenating them keeps ["a\x1fb"] distinct from ["a","b"], and []
+	// distinct from [""], which joining by a fixed separator did not.
+	var argKey strings.Builder
+	for _, a := range g.Environment.ExecutableArgs {
+		argKey.WriteString(strconv.Quote(a))
+	}
+	add("args", argKey.String())
 	add("manager", g.Environment.Manager)
 	for _, name := range goEnvInputs {
 		add(name, goEnv[name])
@@ -355,6 +367,13 @@ func sameFile(a, b string) bool {
 // fileIdentity names a tool's file by content, so a replacement that keeps
 // the same path, size and modification time (a trojan, or an in-place
 // upgrade that happens to match) still changes the answer.
+//
+// This hashes go/compile/link (and CC/CXX) again on every call, twice for a
+// build that publishes (the lookup and the after-build re-check) - measured
+// at about 20ms here for a 46MB toolchain. Deliberately not memoized per
+// process: a Bash++ run is a few seconds at most, so there is no long-lived
+// process for a cache to amortize over, and the whole point of hashing is to
+// catch a toolchain file changing under a still-running one.
 func fileIdentity(path string) string {
 	f, err := os.Open(path)
 	if err != nil && runtime.GOOS == "windows" {
@@ -528,7 +547,14 @@ func (c goProgramCache) newEnvScratch() (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return dir, func() { _ = os.RemoveAll(dir) }, nil
+	// Locked exactly like a run- work folder, so sweep (which only removes a
+	// folder whose lock it can still take) leaves a scratch still in use
+	// alone, even past the grace period a slow or stalled probe can outlive.
+	unlock, held, err := tryFileLock(filepath.Join(dir, ".lock"))
+	if err != nil || held {
+		return dir, func() { _ = os.RemoveAll(dir) }, nil
+	}
+	return dir, func() { unlock(); _ = os.RemoveAll(dir) }, nil
 }
 
 // sweep removes the work folders whose owner is gone.

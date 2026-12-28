@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -356,6 +357,20 @@ func TestGoProgramKeyFollowsLauncherAndModuleFile(t *testing.T) {
 	compiled("other executable args", 1)
 	g.Environment.ExecutableArgs = nil
 	compiled("back to the original args, cached", 0)
+
+	// Review 4 #2: joining ExecutableArgs with a fixed separator let two
+	// different argument lists share a key ("a\x1fb" vs "a","b"), and []
+	// shared a key with [""]; quoting each argument on its own keeps them
+	// apart.
+	g.Environment.ExecutableArgs = []string{"a\x1fb"}
+	compiled("one argument containing the old separator", 1)
+	g.Environment.ExecutableArgs = []string{"a", "b"}
+	compiled("the same bytes split into two arguments", 1)
+	g.Environment.ExecutableArgs = []string{""}
+	compiled("one empty argument", 1)
+	g.Environment.ExecutableArgs = nil
+	compiled("no arguments at all: back to the first, cached", 0)
+
 	g.Environment.Manager = "bashy"
 	compiled("other manager", 1)
 	g.Environment.Manager = ""
@@ -444,6 +459,38 @@ func TestGoProgramWorkFolderSweep(t *testing.T) {
 	}
 }
 
+// Review 4 #3: the go env -json probe's own scratch folder took no lock, so
+// sweep could remove one still in use by a slow or stalled probe exactly as
+// it would an abandoned one. It must be locked like a run- work folder, so
+// sweep leaves it alone for as long as the probe holds it.
+func TestGoProgramEnvScratchSurvivesSweepWhileHeld(t *testing.T) {
+	page := newStandInPage(t)
+	_, cache := standInRunnerFor(t, page)
+	live, release, err := cache.newEnvScratch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	// A killed probe leaves its folder with a lock file nobody holds.
+	dead := filepath.Join(string(cache), "work", "env-dead")
+	if err := os.MkdirAll(dead, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dead, ".lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * goWorkGrace)
+	for _, dir := range []string{dead, live} {
+		if err := os.Chtimes(dir, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cache.sweep()
+	if got := folderNames(t, filepath.Join(string(cache), "work")); !slices.Equal(got, []string{filepath.Base(live)}) {
+		t.Fatalf("work folders after sweep = %v, want only the scratch still in use", got)
+	}
+}
+
 // Review 1 §2: without a usable cache folder, newWork's fallback must still
 // find and remove a killed run's folder, the same as a cache-backed one does,
 // instead of leaking into the caller's TMPDIR forever.
@@ -479,6 +526,32 @@ func TestGoProgramFallbackWorkIsSweptAfterAKill(t *testing.T) {
 	sweepFallbackWork(parent, time.Now())
 	if got := folderNames(t, parent); !slices.Equal(got, []string{filepath.Base(live)}) {
 		t.Fatalf("fallback work folders = %v, want only the one in use", got)
+	}
+}
+
+// Review 4 #1: once the cache is usable again, nothing else ever revisits a
+// fallback folder a run left behind during a period the cache could not be
+// used; startProgram's own cache-available path must sweep it too.
+func TestGoProgramCacheSweepsLeftoverFallbackWork(t *testing.T) {
+	page := newStandInPage(t)
+	g, _ := standInRunnerFor(t, page)
+
+	parent := t.TempDir()
+	t.Setenv("TMPDIR", parent)
+	dead := filepath.Join(parent, goProgramFallbackPrefix+"dead")
+	if err := os.MkdirAll(filepath.Join(dead, "tmp", "go-build1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dead, ".lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-2 * goWorkGrace)
+	if err := os.Chtimes(dead, old, old); err != nil {
+		t.Fatal(err)
+	}
+	runStandIn(t, g, standInSource)
+	if _, err := os.Stat(dead); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("a leftover fallback folder from the no-cache period was not swept once the cache was usable again")
 	}
 }
 
