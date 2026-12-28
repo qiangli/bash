@@ -63,7 +63,16 @@ func standInRunner(root string, environ []string) Go {
 // the real one does where it matters: a go-build work folder in the temp
 // folder for as long as it runs, and a word on stderr before it finishes.
 func standInGo(args []string) int {
-	switch args[0] {
+	// The subcommand is whichever of these comes first: ExecutableArgs or a
+	// "go" alias (Manager == "bashy") may both place other tokens before it.
+	sub := ""
+	for _, a := range args {
+		if a == "env" || a == "list" {
+			sub = a
+			break
+		}
+	}
+	switch sub {
 	case "env":
 		answer := map[string]string{"GOVERSION": "go1.27.5", "GOROOT": "/go", "GOMODCACHE": "/mod", "CGO_ENABLED": "0", "GOFLAGS": os.Getenv("GOFLAGS")}
 		if wd, err := os.Getwd(); err == nil {
@@ -327,6 +336,82 @@ func TestGoProgramKeyFollowsBuildInputs(t *testing.T) {
 	compiled("local replacement again", 1, standInSource)
 }
 
+// Review 1 §1: the key must also cover what selects and launches the
+// interpreter and where its module file actually is, not only what goes into
+// the build.
+func TestGoProgramKeyFollowsLauncherAndModuleFile(t *testing.T) {
+	page := newStandInPage(t)
+	g, _ := standInRunnerFor(t, page)
+	want := 0
+	compiled := func(step string, more int) {
+		t.Helper()
+		runStandIn(t, g, standInSource)
+		if want += more; page.compiles(t) != want {
+			t.Fatalf("%s: %d compiles, want %d", step, page.compiles(t), want)
+		}
+	}
+	compiled("first", 1)
+	compiled("same again", 0)
+	g.Environment.ExecutableArgs = []string{"-x"}
+	compiled("other executable args", 1)
+	g.Environment.ExecutableArgs = nil
+	compiled("back to the original args, cached", 0)
+	g.Environment.Manager = "bashy"
+	compiled("other manager", 1)
+	g.Environment.Manager = ""
+	compiled("back to the original manager, cached", 0)
+
+	// A gomod fence's module lives beside its ModuleFile, not root: moving
+	// the same go.mod bytes to a different directory changes what its
+	// relative replace directives, and its vendor tree, resolve against.
+	otherDir := filepath.Join(filepath.Dir(page.root), "other-mod")
+	if err := os.Mkdir(otherDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	modData, err := os.ReadFile(filepath.Join(page.root, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(otherDir, "go.mod"), modData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g.Environment.ModuleFile = filepath.Join(otherDir, "go.mod")
+	compiled("same go.mod bytes, moved beside a different directory", 1)
+	compiled("same again, cached", 0)
+
+	// That other directory's own vendor tree, not root's, must gate caching.
+	if err := os.Mkdir(filepath.Join(otherDir, "vendor"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	compiled("vendor beside the module file: never cached", 1)
+	compiled("vendor beside the module file: still never cached", 1)
+}
+
+// Review 1 §1: a toolchain file that keeps its size and modification time
+// but not its content must not be mistaken for the one the key was built
+// from.
+func TestFileIdentityFollowsContentNotSizeOrModTime(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tool")
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Unix(1700000000, 0)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("aaaaaaaaaa")
+	first := fileIdentity(path)
+	write("bbbbbbbbbb") // same size, same forced modtime, different content
+	second := fileIdentity(path)
+	if first == second {
+		t.Fatalf("fileIdentity did not change for different content at the same size and modtime: %q", first)
+	}
+}
+
 func TestGoProgramWorkFolderSweep(t *testing.T) {
 	page := newStandInPage(t)
 	g, cache := standInRunnerFor(t, page)
@@ -356,6 +441,44 @@ func TestGoProgramWorkFolderSweep(t *testing.T) {
 	runStandIn(t, g, standInSource)
 	if got := folderNames(t, filepath.Join(string(cache), "work")); !slices.Equal(got, []string{filepath.Base(live)}) {
 		t.Fatalf("work folders = %v, want only the one in use", got)
+	}
+}
+
+// Review 1 §2: without a usable cache folder, newWork's fallback must still
+// find and remove a killed run's folder, the same as a cache-backed one does,
+// instead of leaking into the caller's TMPDIR forever.
+func TestGoProgramFallbackWorkIsSweptAfterAKill(t *testing.T) {
+	parent := t.TempDir()
+	t.Setenv("TMPDIR", parent)
+	live, release, err := newFallbackWork()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if !strings.HasPrefix(filepath.Base(live), goProgramFallbackPrefix) {
+		t.Fatalf("fallback work folder %q does not carry its own prefix", live)
+	}
+	// A killed run leaves its folder with a lock file nobody holds.
+	dead := filepath.Join(parent, goProgramFallbackPrefix+"dead")
+	if err := os.MkdirAll(filepath.Join(dead, "tmp", "go-build1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dead, ".lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sweepFallbackWork(parent, time.Now())
+	if _, err := os.Stat(dead); err != nil {
+		t.Fatal("removed a folder still within its grace time")
+	}
+	old := time.Now().Add(-2 * goWorkGrace)
+	for _, dir := range []string{dead, live} {
+		if err := os.Chtimes(dir, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweepFallbackWork(parent, time.Now())
+	if got := folderNames(t, parent); !slices.Equal(got, []string{filepath.Base(live)}) {
+		t.Fatalf("fallback work folders = %v, want only the one in use", got)
 	}
 }
 

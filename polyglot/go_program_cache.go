@@ -84,7 +84,7 @@ func (g Go) startProgram(ctx context.Context, root, source string, args []string
 	if cache != "" {
 		cache.sweep()
 		var ok bool
-		if inputs, ok = g.programInputs(ctx, root, source); ok {
+		if inputs, ok = g.programInputs(ctx, cache, root, source); ok {
 			sum := sha256.Sum256([]byte(inputs))
 			key = hex.EncodeToString(sum[:])
 		}
@@ -137,7 +137,7 @@ func (g Go) startProgram(ctx context.Context, root, source string, args []string
 	// Publish only what the key still describes: a go.mod edited during the
 	// build, or by it, belongs to another key.
 	if complete {
-		if after, ok := g.programInputs(ctx, root, source); ok && after == inputs {
+		if after, ok := g.programInputs(ctx, cache, root, source); ok && after == inputs {
 			if os.MkdirAll(filepath.Dir(cached), 0o700) == nil && os.Rename(program, cached) == nil {
 				program = cached
 				cache.evict(key)
@@ -170,7 +170,7 @@ var goKeylessEnv = []string{"PATH", "PATHEXT", "HOME", "USERPROFILE", "HOMEDRIVE
 // false when that cannot be done: such a program is compiled for each run
 // rather than ever reused stale. Local replacements, workspaces and vendor
 // folders are such inputs, being source trees that change without a version.
-func (g Go) programInputs(ctx context.Context, root, source string) (string, bool) {
+func (g Go) programInputs(ctx context.Context, cache goProgramCache, root, source string) (string, bool) {
 	if g.Environment == nil || strings.Contains(source, "//go:embed") {
 		return "", false
 	}
@@ -192,7 +192,21 @@ func (g Go) programInputs(ctx context.Context, root, source string) (string, boo
 	if _, err := os.Lstat(filepath.Join(root, "vendor")); !errors.Is(err, os.ErrNotExist) {
 		return "", false
 	}
-	answer, err := g.goCommand(ctx, append([]string{"env", "-json"}, goEnvInputs...)...).Output()
+	// The module can live beside modFile, away from root (a gomod fence):
+	// its vendor tree is the one the build actually reads.
+	if dir := filepath.Dir(modFile); dir != root {
+		if _, err := os.Lstat(filepath.Join(dir, "vendor")); !errors.Is(err, os.ErrNotExist) {
+			return "", false
+		}
+	}
+	envCmd := g.goCommand(ctx, append([]string{"env", "-json"}, goEnvInputs...)...)
+	if scratch, removeScratch, err := cache.newEnvScratch(); err == nil {
+		defer removeScratch()
+		for _, key := range []string{"GOTMPDIR", "TMPDIR", "TEMP", "TMP"} {
+			envCmd.Env = append(envCmd.Env, key+"="+scratch)
+		}
+	}
+	answer, err := envCmd.Output()
 	if err != nil {
 		return "", false
 	}
@@ -222,8 +236,11 @@ func (g Go) programInputs(ctx context.Context, root, source string) (string, boo
 	add("format", goProgramCacheFormat)
 	add("root", root)
 	add("source", source)
+	add("modfile", modFile)
 	add("go.mod", string(mod))
 	add("go.sum", string(sum))
+	add("args", strings.Join(g.Environment.ExecutableArgs, "\x1f"))
+	add("manager", g.Environment.Manager)
 	for _, name := range goEnvInputs {
 		add(name, goEnv[name])
 	}
@@ -335,16 +352,23 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
-// fileIdentity names a tool's file cheaply: replacing it changes the answer.
+// fileIdentity names a tool's file by content, so a replacement that keeps
+// the same path, size and modification time (a trojan, or an in-place
+// upgrade that happens to match) still changes the answer.
 func fileIdentity(path string) string {
-	info, err := os.Stat(path)
+	f, err := os.Open(path)
 	if err != nil && runtime.GOOS == "windows" {
-		info, err = os.Stat(path + ".exe")
+		f, err = os.Open(path + ".exe")
 	}
 	if err != nil {
 		return path
 	}
-	return fmt.Sprintf("%s %d %d", path, info.Size(), info.ModTime().UnixNano())
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return path
+	}
+	return path + " " + hex.EncodeToString(h.Sum(nil))
 }
 
 // goProgramCache is the cache's folder; "" is no cache at all.
@@ -415,7 +439,9 @@ func (c goProgramCache) lockKey(ctx context.Context, key string) (func(), error)
 }
 
 // newWork makes a work folder and returns how to give it up. Without a cache
-// it is an ordinary temp folder.
+// it still gets a locked, swept folder of its own: the caller's TMPDIR can be
+// the page's own data folder, and a build that is killed here must leave no
+// more behind than one inside the cache would.
 func (c goProgramCache) newWork() (string, func(), error) {
 	if c != "" {
 		if dir, err := os.MkdirTemp(filepath.Join(string(c), "work"), "run-"); err == nil {
@@ -429,7 +455,76 @@ func (c goProgramCache) newWork() (string, func(), error) {
 			_ = os.RemoveAll(dir)
 		}
 	}
-	dir, err := os.MkdirTemp("", "bashpp-go-program-")
+	return newFallbackWork()
+}
+
+// goProgramFallbackPrefix names a work folder newWork makes when the cache
+// itself is unusable; sweepFallbackWork finds its own kind by this prefix,
+// never another folder it did not make.
+const goProgramFallbackPrefix = "bashpp-go-program-"
+
+// newFallbackWork is newWork without a cache directory to work under: a
+// locked folder directly below the temp folder, swept the same way a
+// cache-backed one is, since nothing else will ever sweep it.
+func newFallbackWork() (string, func(), error) {
+	parent := os.TempDir()
+	sweepFallbackWork(parent, time.Now())
+	dir, err := os.MkdirTemp(parent, goProgramFallbackPrefix)
+	if err != nil {
+		return "", nil, err
+	}
+	unlock, held, err := tryFileLock(filepath.Join(dir, ".lock"))
+	if err != nil || held {
+		// No lock to offer here (ErrUnsupported), or one somehow already
+		// held on a folder nothing else could yet know about: leave it
+		// unmarked, exactly as sweepFallbackWork requires before touching it.
+		return dir, func() { _ = os.RemoveAll(dir) }, nil
+	}
+	return dir, func() {
+		unlock()
+		_ = os.RemoveAll(dir)
+	}, nil
+}
+
+// sweepFallbackWork removes fallback work folders whose owning process is
+// gone. The kernel drops a held lock the moment its process ends however
+// that happens, so a folder whose lock can be taken again has no live owner.
+func sweepFallbackWork(parent string, now time.Time) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), goProgramFallbackPrefix) {
+			continue
+		}
+		dir := filepath.Join(parent, entry.Name())
+		info, err := os.Lstat(dir)
+		if err != nil || now.Sub(info.ModTime()) < goWorkGrace {
+			continue // too young: an owner may still be arriving
+		}
+		lockPath := filepath.Join(dir, ".lock")
+		if lockInfo, err := os.Lstat(lockPath); err != nil || !lockInfo.Mode().IsRegular() {
+			continue // no lock ever taken here: never swept
+		}
+		unlock, held, err := tryFileLock(lockPath)
+		if err != nil || held {
+			continue
+		}
+		unlock()
+		_ = os.RemoveAll(dir)
+	}
+}
+
+// newEnvScratch is a short-lived folder for the go env/list probes
+// programInputs runs outside any build's own work folder. Without a cache
+// there is nowhere safe to put it, so the probe runs with the caller's own
+// TMPDIR unconverted, same as before this story.
+func (c goProgramCache) newEnvScratch() (string, func(), error) {
+	if c == "" {
+		return "", nil, errors.New("no cache")
+	}
+	dir, err := os.MkdirTemp(filepath.Join(string(c), "work"), "env-")
 	if err != nil {
 		return "", nil, err
 	}

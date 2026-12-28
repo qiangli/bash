@@ -133,7 +133,7 @@ func (g Go) buildProgram(ctx context.Context, root, source, work string, stderr 
 	if inspect != nil {
 		inspect(flags, virtual, env)
 	}
-	report, err := os.Create(filepath.Join(work, "build.log"))
+	report, err := os.OpenFile(filepath.Join(work, "build.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return "", 2, err
 	}
