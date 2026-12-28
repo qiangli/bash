@@ -1,0 +1,501 @@
+package polyglot
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The test binary plays three parts beside the test itself, so these tests
+// need no Go toolchain and cost milliseconds per run: the process that runs a
+// Go program fence ("refresh"), the go command it calls ("go"), and the
+// program that command builds ("program").
+const goStandInEnv = "BASHPP_TEST_GO_STANDIN"
+
+func init() {
+	switch os.Getenv(goStandInEnv) {
+	case "refresh":
+		os.Exit(standInRefresh())
+	case "go":
+		os.Exit(standInGo(os.Args[1:]))
+	case "program":
+		fmt.Println("fresh", strings.Join(os.Args[1:], " "))
+		os.Exit(0)
+	}
+}
+
+// standInRefresh is one refresh of a page whose script holds a Go program.
+func standInRefresh() int {
+	g := standInRunner(os.Getenv("STANDIN_ROOT"), os.Environ())
+	status, err := g.RunProgram(context.Background(), "package main\nfunc main() {}\n", []string{"page"}, nil, os.Stdout, os.Stderr)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	return status
+}
+
+func standInRunner(root string, environ []string) Go {
+	self, err := os.Executable()
+	if err != nil {
+		panic(err)
+	}
+	with := func(part string) []string {
+		out := slices.DeleteFunc(slices.Clone(environ), func(kv string) bool { return strings.HasPrefix(kv, goStandInEnv+"=") })
+		return append(out, goStandInEnv+"="+part)
+	}
+	return Go{
+		Environment: &EnvironmentPlan{Language: "go", Root: root, Dir: root, Executable: self, Env: with("go")},
+		Env:         func() []string { return with("program") },
+	}
+}
+
+// standInGo answers the go subcommands RunProgram uses. Its build behaves as
+// the real one does where it matters: a go-build work folder in the temp
+// folder for as long as it runs, and a word on stderr before it finishes.
+func standInGo(args []string) int {
+	switch args[0] {
+	case "env":
+		answer := map[string]string{"GOVERSION": "go1.27.5", "GOROOT": "/go", "GOMODCACHE": "/mod", "CGO_ENABLED": "0", "GOFLAGS": os.Getenv("GOFLAGS")}
+		if wd, err := os.Getwd(); err == nil {
+			answer["GOMOD"] = filepath.Join(wd, "go.mod")
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(answer)
+		return 0
+	case "list":
+		fmt.Println(`{"ImportPath":"runtime","Standard":true}`)
+		fmt.Println(`{"ImportPath":"command-line-arguments"}`)
+		return 0
+	}
+	log, err := os.OpenFile(os.Getenv("STANDIN_LOG"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 3
+	}
+	fmt.Fprintln(log, "compile")
+	log.Close()
+	temp := os.Getenv("GOTMPDIR")
+	work, err := os.MkdirTemp(temp, "go-build")
+	if err != nil {
+		return 3
+	}
+	defer os.RemoveAll(work)
+	time.Sleep(60 * time.Millisecond)
+	fmt.Fprintln(os.Stderr, "note from the linker")
+	self, err := os.Executable()
+	if err != nil {
+		return 3
+	}
+	output := args[slices.Index(args, "-o")+1]
+	data, err := os.ReadFile(self)
+	if err != nil || os.WriteFile(output, data, 0o755) != nil {
+		return 3
+	}
+	return 0
+}
+
+type standInPage struct{ root, data, home, log string }
+
+func newStandInPage(t *testing.T) standInPage {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := standInPage{root: filepath.Join(dir, "root"), data: filepath.Join(dir, "data"), home: filepath.Join(dir, "home"), log: filepath.Join(dir, "log")}
+	for _, d := range []string{p.root, p.data, p.home} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(p.root, "go.mod"), []byte("module example.test/page\n\ngo 1.27.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// refresh prepares one refresh the way the console contains a page: a small
+// environment whose temp folder is the page's data folder.
+func (p standInPage) refresh(t *testing.T) *exec.Cmd {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self)
+	cmd.Env = []string{goStandInEnv + "=refresh", "STANDIN_ROOT=" + p.root, "STANDIN_LOG=" + p.log,
+		"PATH=" + os.Getenv("PATH"), "SystemRoot=" + os.Getenv("SystemRoot"),
+		"HOME=" + p.home, "USERPROFILE=" + p.home, "LOCALAPPDATA=" + p.home, "XDG_CACHE_HOME=" + filepath.Join(p.home, "cache"),
+		"TMPDIR=" + p.data, "TEMP=" + p.data, "TMP=" + p.data}
+	return cmd
+}
+
+func (p standInPage) compiles(t *testing.T) int {
+	t.Helper()
+	data, err := os.ReadFile(p.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes.Count(data, []byte("compile\n"))
+}
+
+func folderNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+// Card 4ced5b96795f: 200 refreshes, half of them stopped, leave no folder in
+// the page's data folder and compile once. "Stopped" is what a page meets: the
+// reader that asked is gone (its pipes close), or the process is killed.
+func TestGoProgramRefreshesCompileOnceAndLeaveNothing(t *testing.T) {
+	page := newStandInPage(t)
+	full := func() {
+		cmd := page.refresh(t)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil || strings.TrimSpace(string(out)) != "fresh page" {
+			t.Errorf("refresh = %q, %v, %s", out, err, stderr.String())
+		}
+	}
+	stopped := func(i int) {
+		cmd := page.refresh(t)
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := cmd.Start(); err != nil {
+			t.Error(err)
+			return
+		}
+		time.Sleep(time.Duration(i%8) * 10 * time.Millisecond)
+		if i%4 == 0 {
+			_ = cmd.Process.Kill()
+		}
+		stdout.Close()
+		stderr.Close()
+		_ = cmd.Wait()
+	}
+	each := func(from, to, workers int, run func(int)) {
+		next := make(chan int)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range next {
+					run(i)
+				}
+			}()
+		}
+		for i := from; i < to; i++ {
+			next <- i
+		}
+		close(next)
+		wg.Wait()
+	}
+	// The first refreshes arrive together, as the page's own reads do.
+	each(0, 8, 8, func(int) { full() })
+	each(8, 200, 4, func(i int) {
+		if i%2 == 1 || i%48 == 0 { // 96 + 4 of the 200
+			stopped(i / 2)
+		} else {
+			full()
+		}
+	})
+	if t.Failed() {
+		return
+	}
+	if got := page.compiles(t); got != 1 {
+		t.Errorf("200 refreshes compiled %d times, want 1", got)
+	}
+	// A killed refresh may leave its go command running for a moment.
+	time.Sleep(300 * time.Millisecond)
+	if left := folderNames(t, page.data); len(left) != 0 {
+		t.Errorf("%d entries left in the page's data folder, for example %s", len(left), left[0])
+	}
+}
+
+// A reader that leaves during the very first compile must not leave the go
+// command's work folder behind (the leak seen on Today).
+func TestGoProgramFirstCompileSurvivesReaderLeaving(t *testing.T) {
+	page := newStandInPage(t)
+	cmd := page.refresh(t)
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdout = io.Discard
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Close()
+	_ = cmd.Wait()
+	if left := folderNames(t, page.data); len(left) != 0 {
+		t.Fatalf("left in the page's data folder: %v", left)
+	}
+}
+
+func standInRunnerFor(t *testing.T, page standInPage) (Go, goProgramCache) {
+	t.Helper()
+	for name, value := range map[string]string{"HOME": page.home, "XDG_CACHE_HOME": filepath.Join(page.home, "cache"), "LOCALAPPDATA": page.home, "BASHY_APP_DATA": "", "BASHY_HOME": "", "STANDIN_LOG": page.log} {
+		t.Setenv(name, value)
+	}
+	cache := openGoProgramCache()
+	if cache == "" {
+		t.Fatal("no cache")
+	}
+	return standInRunner(page.root, os.Environ()), cache
+}
+
+func runStandIn(t *testing.T, g Go, source string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	status, err := g.RunProgram(context.Background(), source, []string{"page"}, nil, &stdout, &stderr)
+	if err != nil || status != 0 || strings.TrimSpace(stdout.String()) != "fresh page" {
+		t.Fatalf("run = %d, %v, %q, %s", status, err, stdout.String(), stderr.String())
+	}
+}
+
+const standInSource = "package main\nfunc main() {}\n"
+
+func TestGoProgramKeyFollowsBuildInputs(t *testing.T) {
+	page := newStandInPage(t)
+	g, _ := standInRunnerFor(t, page)
+	want := 0
+	compiled := func(step string, more int, source string) {
+		t.Helper()
+		runStandIn(t, g, source)
+		if want += more; page.compiles(t) != want {
+			t.Fatalf("%s: %d compiles, want %d", step, page.compiles(t), want)
+		}
+	}
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(page.root, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compiled("first", 1, standInSource)
+	compiled("same again", 0, standInSource)
+	compiled("other source", 1, standInSource+"// changed\n")
+	write("go.mod", "module example.test/page\n\ngo 1.27.1\n")
+	compiled("other go.mod", 1, standInSource)
+	write("go.sum", "example.test/x v1.0.0 h1:x=\n")
+	compiled("other go.sum", 1, standInSource)
+	g.Environment.Env = append(g.Environment.Env, "GOOS=plan9")
+	compiled("other GOOS", 1, standInSource)
+	g.Environment.Env = append(g.Environment.Env, "TMPDIR="+page.data)
+	compiled("other temp folder", 0, standInSource)
+
+	// Inputs that change without a version are never reused.
+	embed := "package main\nimport _ \"embed\"\n//go:embed x\nvar x string\nfunc main() {}\n"
+	compiled("embed", 1, embed)
+	compiled("embed again", 1, embed)
+	own := "package main\nimport _ \"example.test/page/lib\"\nfunc main() {}\n"
+	compiled("package of its own module", 1, own)
+	compiled("package of its own module again", 1, own)
+	flags := g.Environment.Env
+	g.Environment.Env = append(slices.Clone(flags), "GOFLAGS=-overlay=/x.json")
+	compiled("flag naming a file", 1, standInSource)
+	compiled("flag naming a file again", 1, standInSource)
+	g.Environment.Env = flags
+	write("go.mod", "module example.test/page\n\ngo 1.27.1\n\nreplace example.test/x => ../x\n")
+	compiled("local replacement", 1, standInSource)
+	compiled("local replacement again", 1, standInSource)
+}
+
+func TestGoProgramWorkFolderSweep(t *testing.T) {
+	page := newStandInPage(t)
+	g, cache := standInRunnerFor(t, page)
+	live, release, err := cache.newWork()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	// A killed run leaves its folder with a lock file nobody holds.
+	dead := filepath.Join(string(cache), "work", "run-dead")
+	if err := os.MkdirAll(filepath.Join(dead, "tmp", "go-build1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dead, ".lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runStandIn(t, g, standInSource)
+	if _, err := os.Stat(dead); err != nil {
+		t.Fatal("removed a folder still within its grace time")
+	}
+	old := time.Now().Add(-2 * goWorkGrace)
+	for _, dir := range []string{dead, live} {
+		if err := os.Chtimes(dir, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runStandIn(t, g, standInSource)
+	if got := folderNames(t, filepath.Join(string(cache), "work")); !slices.Equal(got, []string{filepath.Base(live)}) {
+		t.Fatalf("work folders = %v, want only the one in use", got)
+	}
+}
+
+func TestGoProgramCacheIsBounded(t *testing.T) {
+	page := newStandInPage(t)
+	_, cache := standInRunnerFor(t, page)
+	keys := make([]string, 6)
+	for i := range keys {
+		keys[i] = fmt.Sprintf("%02d%062d", i, 0)
+		program := cache.program(keys[i])
+		if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(program, make([]byte, 100), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		used := time.Now().Add(time.Duration(i-10) * time.Hour)
+		if err := os.Chtimes(program, used, used); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := func() []string { return folderNames(t, filepath.Join(string(cache), "bin")) }
+	// The oldest is being started by another run; the second oldest is ours.
+	unlock, held, err := tryFileLock(cache.keyLock(keys[0]))
+	if err != nil || held {
+		t.Fatal(held, err)
+	}
+	cache.evictTo(keys[1], 4, 1<<20)
+	if want := []string{keys[0], keys[1], keys[3], keys[4], keys[5]}; !slices.Equal(left(), want) {
+		t.Fatalf("by count: %v, want %v", left(), want)
+	}
+	unlock()
+	cache.evictTo(keys[1], 100, 250)
+	if want := []string{keys[1], keys[5]}; !slices.Equal(left(), want) {
+		t.Fatalf("by size: %v, want %v", left(), want)
+	}
+}
+
+func TestGoProgramCacheStaysOutOfPageData(t *testing.T) {
+	home := t.TempDir()
+	data := filepath.Join(home, "shape", "page", "data")
+	for _, name := range []string{"HOME", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
+		t.Setenv(name, data)
+	}
+	getenv := func(name string) string { return map[string]string{"BASHY_APP_DATA": data, "BASHY_HOME": home}[name] }
+	if dir := goProgramCacheDirs(getenv)[0]; within(data, dir) {
+		t.Fatalf("cache %s is inside the page's data folder", dir)
+	}
+}
+
+// Without a usable cache a program is still built and run, in the temp folder.
+func TestGoProgramRunsWithoutCache(t *testing.T) {
+	page := newStandInPage(t)
+	g, _ := standInRunnerFor(t, page)
+	file := filepath.Join(page.home, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"HOME", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
+		t.Setenv(name, file)
+	}
+	for _, name := range []string{"TMPDIR", "TEMP", "TMP"} {
+		t.Setenv(name, page.data)
+	}
+	runStandIn(t, g, standInSource)
+	runStandIn(t, g, standInSource)
+	if page.compiles(t) != 2 || len(folderNames(t, page.data)) != 0 {
+		t.Fatalf("%d compiles, left %v", page.compiles(t), folderNames(t, page.data))
+	}
+}
+
+// The same with the real go command: reuse, and no stale program.
+func TestGoProgramCacheRealToolchain(t *testing.T) {
+	goBinary, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go unavailable")
+	}
+	cacheOut, err := exec.Command(goBinary, "env", "GOCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := newStandInPage(t)
+	_, cache := standInRunnerFor(t, page)
+	write := func(name, data string) {
+		t.Helper()
+		file := filepath.Join(page.root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(source string) string {
+		t.Helper()
+		environ := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GOCACHE=") })
+		environ = append(environ, "GOCACHE="+strings.TrimSpace(string(cacheOut)), "GOWORK=off", "TMPDIR="+page.data, "TEMP="+page.data, "TMP="+page.data)
+		plan, err := DiscoverEnvironment(EnvironmentRequest{Source: filepath.Join(page.root, "page.bsh"), Language: "go", Environ: environ})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stdout, stderr bytes.Buffer
+		status, err := (Go{Environment: &plan}).RunProgram(context.Background(), source, nil, nil, &stdout, &stderr)
+		if err != nil || status != 0 {
+			t.Fatalf("run = %d, %v, %s", status, err, stderr.String())
+		}
+		return stdout.String()
+	}
+	programs := func() int { return len(folderNames(t, filepath.Join(string(cache), "bin"))) }
+	plain := "package main\nimport \"os\"\nfunc main() { os.Stdout.WriteString(\"one\") }\n"
+	for range 2 {
+		if got := run(plain); got != "one" || programs() != 1 {
+			t.Fatalf("plain = %q with %d programs", got, programs())
+		}
+	}
+	if got := run(strings.Replace(plain, "one", "two", 1)); got != "two" || programs() != 2 {
+		t.Fatalf("changed = %q with %d programs", got, programs())
+	}
+	own := "package main\nimport (\"os\"; \"example.test/page/lib\")\nfunc main() { os.Stdout.WriteString(lib.Name) }\n"
+	for _, name := range []string{"a", "b"} {
+		write("lib/lib.go", "package lib\nconst Name = \""+name+"\"\n")
+		if got := run(own); got != name {
+			t.Fatalf("own package = %q, want %q", got, name)
+		}
+	}
+	write("go.mod", "module example.test/page\n\ngo 1.27.0\n\nrequire example.test/x v0.0.0\n\nreplace example.test/x => ./x\n")
+	write("x/go.mod", "module example.test/x\n\ngo 1.27.0\n")
+	replaced := "package main\nimport (\"os\"; \"example.test/x\")\nfunc main() { os.Stdout.WriteString(x.Name) }\n"
+	for _, name := range []string{"c", "d"} {
+		write("x/x.go", "package x\nconst Name = \""+name+"\"\n")
+		if got := run(replaced); got != name {
+			t.Fatalf("replaced module = %q, want %q", got, name)
+		}
+	}
+	if programs() != 2 {
+		t.Fatalf("%d programs cached, want 2: local code must not be", programs())
+	}
+	for _, dir := range []string{page.data, filepath.Join(string(cache), "work")} {
+		if left := folderNames(t, dir); len(left) != 0 {
+			t.Fatalf("left in %s: %v", dir, left)
+		}
+	}
+}

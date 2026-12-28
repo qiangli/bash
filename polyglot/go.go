@@ -67,78 +67,106 @@ func (g Go) RunProgram(ctx context.Context, source string, args []string, stdin 
 	if name, ok := GoPackageName(source); !ok || name != "main" {
 		return 2, errors.New("Go program fence requires package main")
 	}
-	dir, err := os.MkdirTemp("", "bashpp-go-program-")
-	if err != nil {
-		return 2, err
-	}
-	defer os.RemoveAll(dir)
-	backing := filepath.Join(dir, "main.go")
-	overlayFile := filepath.Join(dir, "overlay.json")
-	output := filepath.Join(dir, "program")
-	if runtime.GOOS == "windows" {
-		output += ".exe"
-	}
 	root := ""
 	if g.Environment != nil {
 		root = g.Environment.Root
 	}
 	if root == "" {
-		root, err = os.Getwd()
-		if err != nil {
+		var err error
+		if root, err = os.Getwd(); err != nil {
 			return 2, err
 		}
 	}
-	root = filepath.Clean(root)
-	virtual := filepath.Join(root, ".bashpp-overlay-program", "main.go")
-	if err := os.WriteFile(backing, []byte(source), 0o600); err != nil {
-		return 2, err
+	run, status, err := g.startProgram(ctx, filepath.Clean(root), source, args, stdin, stdout, stderr)
+	if run == nil {
+		return status, err
 	}
-	replace := map[string]string{virtual: backing}
-	buildArgs := []string{"build", "-overlay=" + overlayFile, "-o", output, virtual}
-	if g.Environment != nil && g.Environment.ModuleFile != "" {
-		modFile := g.Environment.ModuleFile
-		sumFile := strings.TrimSuffix(modFile, ".mod") + ".sum"
-		if _, err := os.Stat(sumFile); err != nil {
-			if err := os.WriteFile(sumFile, nil, 0o644); err != nil {
-				return 2, err
-			}
-		}
-		replace[filepath.Join(root, "go.mod")] = modFile
-		replace[filepath.Join(root, "go.sum")] = sumFile
-		buildArgs = []string{"build", "-overlay=" + overlayFile, "-modfile=" + modFile, "-o", output, virtual}
-	}
-	overlay, err := json.Marshal(map[string]any{"Replace": replace})
-	if err != nil {
-		return 2, err
-	}
-	if err := os.WriteFile(overlayFile, overlay, 0o600); err != nil {
-		return 2, err
-	}
-	if g.Environment != nil && g.Environment.Manager == "bashy" {
-		buildArgs = append([]string{"go"}, buildArgs...)
-	}
-	buildArgs = append(leadingArgs(g.Environment), buildArgs...)
-	build := exec.CommandContext(ctx, g.executable(), buildArgs...)
-	g.configure(build)
-	build.Stderr = stderr
-	if err := build.Run(); err != nil {
-		return goProcessStatus(err)
-	}
-	run := exec.CommandContext(ctx, output, args...)
-	if g.Cwd != nil {
-		run.Dir = g.Cwd()
-	}
-	environ := os.Environ()
-	if g.Env != nil {
-		environ = g.Env()
-	}
-	run.Env = goGuestEnv(environ)
-	run.Stdin, run.Stdout, run.Stderr = stdin, stdout, stderr
-	if err := run.Run(); err != nil {
+	defer run.release()
+	if err := run.cmd.Wait(); err != nil {
 		return goProcessStatus(err)
 	}
 	return 0, nil
 }
+
+// buildProgram compiles source inside work and returns the program's path; a
+// status or an error means there is none. inspect, when set, sees the build's
+// flags first. The go command and its tools keep their own work folders in
+// work too, and report into a file there: a pipe whose reader has left would
+// kill the go command before it removes them.
+func (g Go) buildProgram(ctx context.Context, root, source, work string, stderr io.Writer, inspect func(flags []string, virtual string, env []string)) (string, int, error) {
+	backing := filepath.Join(work, "main.go")
+	overlayFile := filepath.Join(work, "overlay.json")
+	output := filepath.Join(work, goProgramName)
+	temp := filepath.Join(work, "tmp")
+	if err := os.Mkdir(temp, 0o700); err != nil {
+		return "", 2, err
+	}
+	virtual := filepath.Join(root, ".bashpp-overlay-program", "main.go")
+	if err := os.WriteFile(backing, []byte(source), 0o600); err != nil {
+		return "", 2, err
+	}
+	replace := map[string]string{virtual: backing}
+	flags := []string{"-overlay=" + overlayFile}
+	if g.Environment != nil && g.Environment.ModuleFile != "" {
+		modFile := g.Environment.ModuleFile
+		sumFile := goSumFile(modFile)
+		if _, err := os.Stat(sumFile); err != nil {
+			if err := os.WriteFile(sumFile, nil, 0o644); err != nil {
+				return "", 2, err
+			}
+		}
+		replace[filepath.Join(root, "go.mod")] = modFile
+		replace[filepath.Join(root, "go.sum")] = sumFile
+		flags = append(flags, "-modfile="+modFile)
+	}
+	overlay, err := json.Marshal(map[string]any{"Replace": replace})
+	if err != nil {
+		return "", 2, err
+	}
+	if err := os.WriteFile(overlayFile, overlay, 0o600); err != nil {
+		return "", 2, err
+	}
+	var env []string
+	for _, key := range []string{"GOTMPDIR", "TMPDIR", "TEMP", "TMP"} {
+		env = append(env, key+"="+temp)
+	}
+	if inspect != nil {
+		inspect(flags, virtual, env)
+	}
+	report, err := os.Create(filepath.Join(work, "build.log"))
+	if err != nil {
+		return "", 2, err
+	}
+	defer report.Close()
+	build := g.goCommand(ctx, append(append([]string{"build"}, flags...), "-o", output, virtual)...)
+	build.Env = append(build.Env, env...)
+	build.Stderr = report
+	buildErr := build.Run()
+	if data, err := os.ReadFile(report.Name()); err == nil && len(data) > 0 && stderr != nil {
+		_, _ = stderr.Write(data)
+	}
+	if buildErr != nil {
+		status, err := goProcessStatus(buildErr)
+		return "", status, err
+	}
+	return output, 0, nil
+}
+
+// goCommand is the selected go command in the plan's directory and
+// environment. Env is always set, so a caller can append to it.
+func (g Go) goCommand(ctx context.Context, args ...string) *exec.Cmd {
+	if g.Environment != nil && g.Environment.Manager == "bashy" {
+		args = append([]string{"go"}, args...)
+	}
+	cmd := exec.CommandContext(ctx, g.executable(), append(leadingArgs(g.Environment), args...)...)
+	g.configure(cmd)
+	if len(cmd.Env) == 0 {
+		cmd.Env = os.Environ()
+	}
+	return cmd
+}
+
+func goSumFile(modFile string) string { return strings.TrimSuffix(modFile, ".mod") + ".sum" }
 
 func goProcessStatus(err error) (int, error) {
 	var exit *exec.ExitError
