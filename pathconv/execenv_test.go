@@ -20,3 +20,19 @@ func TestNativeChildEnvironment(t *testing.T) {
 		t.Fatalf("non-Windows=%q", got)
 	}
 }
+
+func TestNativeGoEnvironment(t *testing.T) {
+	mounts := NewMounts("", nil, `C:\Fixture Temp`)
+	input := []string{"PATH=/c/first:/tmp", "TEMP=/tmp", "TMP=/tmp", "USERPROFILE=/c/Users/Example", "HOME=/tmp", "APPDATA=/c/Users/Example/AppData/Roaming", "LOCALAPPDATA=/c/Users/Example/AppData/Local", "BASHYENV=HOME/p:TEMP/p", "GOENV=/c/Users/Example/go.env", "GOCACHE=/tmp/cache", "GOMODCACHE=/c/modules", "GOROOT=/c/go", "GOTMPDIR=/tmp", "GOWORK=off", "GOPATH=/c/first:/c/second", "BASHY_HOME=/c/bashy", "XDG_CONFIG_HOME=/c/config", "CUSTOM_PATH=/c/untouched"}
+	want := []string{`PATH=C:\first;C:\Fixture Temp`, `TEMP=C:\Fixture Temp`, `TMP=C:\Fixture Temp`, `USERPROFILE=C:\Users\Example`, `HOME=C:\Fixture Temp`, `APPDATA=C:\Users\Example\AppData\Roaming`, `LOCALAPPDATA=C:\Users\Example\AppData\Local`, "BASHYENV=HOME/p:TEMP/p", `GOENV=C:\Users\Example\go.env`, `GOCACHE=C:\Fixture Temp\cache`, `GOMODCACHE=C:\modules`, `GOROOT=C:\go`, `GOTMPDIR=C:\Fixture Temp`, "GOWORK=off", `GOPATH=C:\first;C:\second`, `BASHY_HOME=C:\bashy`, `XDG_CONFIG_HOME=C:\config`, "CUSTOM_PATH=/c/untouched"}
+	got := NativeGoEnvMountsMode(mounts, input, true)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Go environment=%q, want %q", got, want)
+	}
+	if input[0] != "PATH=/c/first:/tmp" {
+		t.Fatalf("input changed: %q", input)
+	}
+	if got := NativeGoEnvMountsMode(mounts, input, false); !reflect.DeepEqual(got, input) {
+		t.Fatalf("non-Windows=%q", got)
+	}
+}

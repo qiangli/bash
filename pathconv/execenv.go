@@ -38,6 +38,10 @@ func NativeExecPathListMounts(m *Mounts, value string) string {
 // NativeExecEnvMountsMode converts the path variables the shell hands native
 // children, without changing the input. Non-Windows environments are unchanged.
 func NativeExecEnvMountsMode(m *Mounts, env []string, windows bool) []string {
+	return nativeChildEnv(m, env, windows, false)
+}
+
+func nativeChildEnv(m *Mounts, env []string, windows, goPaths bool) []string {
 	if !windows {
 		return env
 	}
@@ -55,7 +59,12 @@ func NativeExecEnvMountsMode(m *Mounts, env []string, windows bool) []string {
 			continue
 		}
 		var converted string
-		if flag, listed := opted[strings.ToUpper(name)]; listed {
+		upper := strings.ToUpper(name)
+		if goPaths && (upper == "PATH" || upper == "GOPATH") {
+			converted = NativeExecPathListMounts(m, value)
+		} else if goPaths && (upper == "HOME" || upper == "APPDATA" || upper == "LOCALAPPDATA" || upper == "USERPROFILE" || upper == "TEMP" || upper == "TMP" || upper == "GOENV" || upper == "GOCACHE" || upper == "GOMODCACHE" || upper == "GOROOT" || upper == "GOTMPDIR" || upper == "GOWORK" || upper == "BASHY_HOME" || upper == "XDG_CONFIG_HOME") {
+			converted = NativePathMounts(m, value)
+		} else if flag, listed := opted[upper]; listed {
 			if flag == 'l' {
 				converted = NativePathList(value)
 			} else {
@@ -80,4 +89,9 @@ func NativeExecEnvMountsMode(m *Mounts, env []string, windows bool) []string {
 		return out
 	}
 	return env
+}
+
+// NativeGoEnvMountsMode prepares the OS path values consumed by Go processes.
+func NativeGoEnvMountsMode(m *Mounts, env []string, windows bool) []string {
+	return nativeChildEnv(m, env, windows, true)
 }

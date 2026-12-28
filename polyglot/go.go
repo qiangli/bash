@@ -50,6 +50,10 @@ func (g Go) configure(cmd *exec.Cmd) {
 		cmd.Dir = g.Environment.Dir
 		cmd.Env = append([]string(nil), g.Environment.Env...)
 	}
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = goGuestEnv(cmd.Env)
 }
 
 // GoPackageName reports the package clause of unchanged Go source.
@@ -690,19 +694,12 @@ func WithGoCommandCaller(ctx context.Context, dir string, env []string) context.
 func goGuestEnv(environ []string) []string {
 	clean := make([]string, 0, len(environ))
 	for _, entry := range environ {
-		key, value, ok := strings.Cut(entry, "=")
-		if strings.EqualFold(key, "__BPP_GO_COMMAND") || strings.EqualFold(key, "__BPP_GO_RESULT") {
-			continue
+		key, _, _ := strings.Cut(entry, "=")
+		if !strings.EqualFold(key, "__BPP_GO_COMMAND") && !strings.EqualFold(key, "__BPP_GO_RESULT") {
+			clean = append(clean, entry)
 		}
-		if runtime.GOOS == "windows" && ok {
-			switch strings.ToUpper(key) {
-			case "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP":
-				entry = key + "=" + pathconv.NativePath(value)
-			}
-		}
-		clean = append(clean, entry)
 	}
-	return clean
+	return pathconv.NativeGoEnvMountsMode(pathconv.CurrentMounts(), clean, runtime.GOOS == "windows")
 }
 
 func (m *Module) artifactPath(prefix string) (string, error) {
