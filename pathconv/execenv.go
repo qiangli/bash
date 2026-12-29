@@ -64,6 +64,10 @@ func nativeChildEnv(m *Mounts, env []string, windows, goPaths bool) []string {
 			converted = NativeExecPathListMounts(m, value)
 		} else if goPaths && (upper == "HOME" || upper == "APPDATA" || upper == "LOCALAPPDATA" || upper == "USERPROFILE" || upper == "TEMP" || upper == "TMP" || upper == "GOENV" || upper == "GOCACHE" || upper == "GOMODCACHE" || upper == "GOROOT" || upper == "GOTMPDIR" || upper == "GOWORK" || upper == "BASHY_HOME" || upper == "XDG_CONFIG_HOME") {
 			converted = NativePathMounts(m, value)
+		} else if goPaths && (upper == "CC" || upper == "CXX" || upper == "AR") {
+			converted = nativeLeadingPath(m, value)
+		} else if goPaths && upper == "GOFLAGS" {
+			converted = nativeGoFlags(m, value)
 		} else if flag, listed := opted[upper]; listed {
 			if flag == 'l' {
 				converted = NativePathList(value)
@@ -102,4 +106,47 @@ func nativeChildEnv(m *Mounts, env []string, windows, goPaths bool) []string {
 // NativeGoEnvMountsMode prepares the OS path values consumed by Go processes.
 func NativeGoEnvMountsMode(m *Mounts, env []string, windows bool) []string {
 	return nativeChildEnv(m, env, windows, true)
+}
+
+// nativeLeadingPath converts a CC/CXX/AR-style value: a bare compiler path,
+// or a compiler path followed by arguments ("ccache gcc"), of which only the
+// leading word is a path. NativePathMounts already no-ops a value that does
+// not start with "/", so a bare flag like "-m32" (no path at all) is left as
+// it is too.
+func nativeLeadingPath(m *Mounts, value string) string {
+	word, rest, hasRest := strings.Cut(value, " ")
+	converted := NativePathMounts(m, word)
+	if !hasRest {
+		return converted
+	}
+	return converted + " " + rest
+}
+
+// nativeGoFlags converts only the module-file path inside GOFLAGS, in both
+// the "-modfile=PATH" and spaced "-modfile PATH" forms that `go` accepts.
+// Every other flag is passed through untouched, since GOFLAGS can hold
+// anything and guessing at the rest risks corrupting a flag's value.
+func nativeGoFlags(m *Mounts, value string) string {
+	fields := strings.Split(value, " ")
+	changed := false
+	for i := 0; i < len(fields); i++ {
+		switch {
+		case strings.HasPrefix(fields[i], "-modfile="):
+			path := fields[i][len("-modfile="):]
+			if converted := NativePathMounts(m, path); converted != path {
+				fields[i] = "-modfile=" + converted
+				changed = true
+			}
+		case fields[i] == "-modfile" && i+1 < len(fields):
+			if converted := NativePathMounts(m, fields[i+1]); converted != fields[i+1] {
+				fields[i+1] = converted
+				changed = true
+			}
+			i++
+		}
+	}
+	if !changed {
+		return value
+	}
+	return strings.Join(fields, " ")
 }

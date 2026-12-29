@@ -37,6 +37,39 @@ func TestNativeGoEnvironment(t *testing.T) {
 	}
 }
 
+func TestNativeGoEnvironmentCompilerAndModfile(t *testing.T) {
+	mounts := NewMounts("", nil, `C:\Fixture Temp`)
+	input := []string{"CC=/c/mingw64/bin/gcc", "CXX=/c/mingw64/bin/g++ -std=c++17", "AR=/c/mingw64/bin/ar", "GOFLAGS=-modfile=/c/dir/alt.mod -mod=mod", "GOPROXY=off"}
+	want := []string{`CC=C:\mingw64\bin\gcc`, `CXX=C:\mingw64\bin\g++ -std=c++17`, `AR=C:\mingw64\bin\ar`, `GOFLAGS=-modfile=C:\dir\alt.mod -mod=mod`, "GOPROXY=off"}
+	got := NativeGoEnvMountsMode(mounts, input, true)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Go environment=%q, want %q", got, want)
+	}
+	if input[0] != "CC=/c/mingw64/bin/gcc" {
+		t.Fatalf("input changed: %q", input)
+	}
+	if got := NativeGoEnvMountsMode(mounts, input, false); !reflect.DeepEqual(got, input) {
+		t.Fatalf("non-Windows=%q", got)
+	}
+}
+
+func TestNativeGoEnvironmentCompilerWrapperUnchanged(t *testing.T) {
+	mounts := NewMounts("", nil, `C:\Fixture Temp`)
+	input := []string{"CC=ccache gcc", "CXX=g++"}
+	if got := NativeGoEnvMountsMode(mounts, input, true); !reflect.DeepEqual(got, input) {
+		t.Fatalf("Go environment=%q, want unchanged %q", got, input)
+	}
+}
+
+func TestNativeGoEnvironmentModfileSpacedForm(t *testing.T) {
+	mounts := NewMounts("", nil, `C:\Fixture Temp`)
+	input := []string{"GOFLAGS=-mod=mod -modfile /c/dir/alt.mod -x"}
+	want := []string{`GOFLAGS=-mod=mod -modfile C:\dir\alt.mod -x`}
+	if got := NativeGoEnvMountsMode(mounts, input, true); !reflect.DeepEqual(got, want) {
+		t.Fatalf("Go environment=%q, want %q", got, want)
+	}
+}
+
 func TestNativeGoEnvironmentPreservesNetworkPaths(t *testing.T) {
 	mounts := NewMounts(`C:\root`, nil, `C:\Temp`)
 	env := []string{"APPDATA=//server/share/User Name", `LOCALAPPDATA=\\server\share\User Name`, "HOME=//server/share/home"}
