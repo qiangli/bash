@@ -517,6 +517,36 @@ $p" ] && echo visible`)
 	qt.Assert(t, qt.Equals(out, "parent=6\nvisible\n"))
 }
 
+func TestCommandSubstitutionKillInheritedJob(t *testing.T) {
+	out, err := runScript(t, `sleep 0.5 & p=$!
+x=$(kill %1; echo "kill=$?")
+echo "$x"
+wait "$p"
+echo "parent=$?"`)
+	if err != nil || out != "kill=0\nparent=143\n" {
+		t.Fatalf("kill by inherited jobspec: output %q, error %v", out, err)
+	}
+}
+
+func TestCommandSubstitutionDisownInheritedJob(t *testing.T) {
+	for _, spec := range []string{"%1", "-h %1", "-a", "", "%+", "$p"} {
+		t.Run("disown "+spec, func(t *testing.T) {
+			out, err := runScript(t, fmt.Sprintf(`sleep 0.1 & p=$!
+x=$(disown %s; echo "d=$?"; jobs -p %%1 >/dev/null 2>&1; echo "j=$?")
+echo "$x"
+jobs -p %%1 >/dev/null; echo "pj=$?"
+wait "$p"; echo "p=$?"`, spec))
+			want := "d=0\nj=1\npj=0\np=0\n"
+			if spec == "-h %1" {
+				want = "d=0\nj=0\npj=0\np=0\n"
+			}
+			if out != want || err != nil {
+				t.Fatalf("got %q error %v want %q", out, err, want)
+			}
+		})
+	}
+}
+
 func TestWaitPidConsumesReapedStatus(t *testing.T) {
 	if _, err := exec.LookPath("sleep"); err != nil {
 		t.Skip("no sleep on PATH:", err)

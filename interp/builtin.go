@@ -1842,7 +1842,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 			if strings.HasPrefix(target, "%") {
 				// Job-control notation is permitted without monitor mode
 				// (SUS). Resolve the spec to its real OS PID and signal it.
-				bg := r.resolveJobArg(target)
+				bg := r.resolveVisibleJobArg(target)
 				if bg == nil {
 					exit.code = 1
 					r.errf(r.bashErrPrefix(pos)+"kill: %s: no such job\n", target)
@@ -1871,7 +1871,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				continue
 			}
 			if strings.HasPrefix(target, "g") {
-				bg := r.resolveJobArg(target)
+				bg := r.resolveVisibleJobArg(target)
 				if bg == nil {
 					exit.code = 1
 					r.errf(r.bashErrPrefix(pos)+"kill: (%s) - No such process\n", target)
@@ -2111,15 +2111,15 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 			switch {
 			case noHup:
 			case all:
-				r.bgProcs = nil
+				r.bgProcs, r.inheritedJobs = nil, nil
 			case len(specs) == 0:
-				if jobs := r.realJobs(); len(jobs) > 0 {
-					r.removeJob(jobs[len(jobs)-1])
+				if jobs := r.visibleJobs(); len(jobs) > 0 {
+					r.disownJob(jobs[len(jobs)-1])
 				}
 			default:
 				for _, spec := range specs {
-					if bg := r.resolveJobArg(spec); bg != nil {
-						r.removeJob(bg)
+					if bg := r.resolveVisibleJobArg(spec); bg != nil {
+						r.disownJob(bg)
 					}
 				}
 			}
@@ -2132,7 +2132,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				break
 			}
 			for _, spec := range specs {
-				if bg := r.resolveJobArg(spec); bg == nil {
+				if bg := r.resolveVisibleJobArg(spec); bg == nil {
 					if _, err := strconv.ParseInt(spec, 10, 64); err != nil && !strings.HasPrefix(spec, "%") {
 						r.errf("%sdisown: warning: %s: job specification requires leading `%%'\n", r.bashErrPrefix(pos), spec)
 					}
@@ -2141,11 +2141,11 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				}
 			}
 		case all:
-			r.bgProcs = nil
+			r.bgProcs, r.inheritedJobs = nil, nil
 		case len(specs) == 0:
 			// disown the current (most recent) job.
-			if jobs := r.realJobs(); len(jobs) > 0 {
-				r.removeJob(jobs[len(jobs)-1])
+			if jobs := r.visibleJobs(); len(jobs) > 0 {
+				r.disownJob(jobs[len(jobs)-1])
 			} else {
 				r.errf("%sdisown: current: no such job\n", r.bashErrPrefix(pos))
 				exit.code = 1
@@ -2153,7 +2153,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 		default:
 			var remove []*bgProc
 			for _, spec := range specs {
-				bg := r.resolveJobArg(spec)
+				bg := r.resolveVisibleJobArg(spec)
 				if bg == nil {
 					if _, err := strconv.ParseInt(spec, 10, 64); err != nil && !strings.HasPrefix(spec, "%") {
 						r.errf("%sdisown: warning: %s: job specification requires leading `%%'\n", r.bashErrPrefix(pos), spec)
@@ -2165,7 +2165,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				remove = append(remove, bg)
 			}
 			for _, bg := range remove {
-				r.removeJob(bg)
+				r.disownJob(bg)
 			}
 		}
 	case "builtin":
@@ -6077,6 +6077,24 @@ func (r *Runner) visibleJobs() []*bgProc {
 	return slices.Concat(r.inheritedJobs, jobs)
 }
 
+// Signal and disown can name visible jobs without making them waitable.
+// Preserve direct lookup of non-job processes (e.g. a coprocess PID).
+func (r *Runner) resolveVisibleJobArg(arg string) *bgProc {
+	if len(r.inheritedJobs) == 0 {
+		return r.resolveJobArg(arg)
+	}
+	return resolveJobArgIn(slices.Concat(r.inheritedJobs, r.bgProcs), arg)
+}
+
+// Disown changes only this shell's view, never the parent's job table.
+func (r *Runner) disownJob(bg *bgProc) {
+	if i := slices.Index(r.inheritedJobs, bg); i >= 0 {
+		r.inheritedJobs = slices.Delete(r.inheritedJobs, i, i+1)
+		return
+	}
+	r.removeJob(bg)
+}
+
 // nextJobID returns the lowest positive job number not currently in use,
 // mirroring bash reusing the lowest free job-table slot.
 func (r *Runner) nextJobID() int {
@@ -6377,6 +6395,10 @@ func asyncJobInheritedIgnore(bg *bgProc, sig killSig, target int) bool {
 // until it really exits. The kill is therefore the ONLY event that can tell
 // the job table anything, which is why this must sit on the sending side.
 func (r *Runner) recordJobSignal(bg *bgProc, sig killSig) {
+	// Only the owner maintains the job's stop/continue bookkeeping.
+	if slices.Contains(r.inheritedJobs, bg) {
+		return
+	}
 	switch {
 	case signalStopsJob(sig):
 		bg.ignoreNextContinue.Store(1)
