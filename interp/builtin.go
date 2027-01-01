@@ -5204,11 +5204,11 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				return invalidOpt("jobs", flag)
 			}
 		}
-		jobs := r.realJobs()
+		jobs := r.visibleJobs()
 		specs := fp.args()
 		if len(specs) > 0 {
 			for _, spec := range specs {
-				bg := r.resolveJobArg(spec)
+				bg := resolveJobArgIn(jobs, spec)
 				if bg == nil || bg.jobID == 0 {
 					return failf(1, "jobs: %s: no such job\n", spec)
 				}
@@ -6065,8 +6065,12 @@ func (r *Runner) WarnStoppedJobsOnExit() bool {
 // `%N` job specs, in creation order. Coproc and process-substitution
 // bgProcs (jobID == 0) are excluded — bash tracks those separately.
 func (r *Runner) realJobs() []*bgProc {
+	return filterJobs(r.bgProcs)
+}
+
+func filterJobs(procs []*bgProc) []*bgProc {
 	var out []*bgProc
-	for _, bg := range r.bgProcs {
+	for _, bg := range procs {
 		if bg.jobID > 0 {
 			out = append(out, bg)
 		}
@@ -6074,12 +6078,24 @@ func (r *Runner) realJobs() []*bgProc {
 	return out
 }
 
+func (r *Runner) visibleJobs() []*bgProc {
+	jobs := r.realJobs()
+	if len(r.inheritedJobs) == 0 {
+		return jobs
+	}
+	return slices.Concat(r.inheritedJobs, jobs)
+}
+
 // nextJobID returns the lowest positive job number not currently in use,
 // mirroring bash reusing the lowest free job-table slot.
 func (r *Runner) nextJobID() int {
+	procs := r.bgProcs
+	if len(r.inheritedJobs) > 0 {
+		procs = r.visibleJobs()
+	}
 	for n := 1; ; n++ {
 		used := false
-		for _, bg := range r.bgProcs {
+		for _, bg := range procs {
 			if bg.jobID == n {
 				used = true
 				break
@@ -6430,8 +6446,12 @@ func (r *Runner) saveDonePidStatus(bg *bgProc) {
 // `%N` job-spec, `gN` legacy `$!` sentinel, or a real OS PID (also a
 // coproc's synthetic `<NAME>_PID`). Returns nil when nothing matches.
 func (r *Runner) resolveJobArg(arg string) *bgProc {
+	return resolveJobArgIn(r.bgProcs, arg)
+}
+
+func resolveJobArgIn(procs []*bgProc, arg string) *bgProc {
 	if rest, ok := strings.CutPrefix(arg, "%"); ok {
-		jobs := r.realJobs()
+		jobs := filterJobs(procs)
 		switch rest {
 		case "%", "+", "":
 			// current job (most recent)
@@ -6473,7 +6493,7 @@ func (r *Runner) resolveJobArg(arg string) *bgProc {
 	}
 	if rest, ok := strings.CutPrefix(arg, "g"); ok {
 		n := int(atoi(rest))
-		for _, bg := range r.bgProcs {
+		for _, bg := range procs {
 			if bg.jobID == n {
 				return bg
 			}
@@ -6484,7 +6504,7 @@ func (r *Runner) resolveJobArg(arg string) *bgProc {
 	if perr != nil {
 		return nil
 	}
-	for _, candidate := range r.bgProcs {
+	for _, candidate := range procs {
 		if candidate.matchesPid(pid) ||
 			(candidate.coprocPid == pid && candidate.coprocPidVar != "") {
 			return candidate

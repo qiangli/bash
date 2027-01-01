@@ -194,7 +194,7 @@ func (r *Runner) fillExpandConfig(ctx context.Context) {
 			}
 			r2 := r.subshell(false)
 			defer r2.closeDirFile()
-			r2.bgProcs = r.bgProcs
+			r2.inheritedJobs = r.visibleJobs()
 			r2.jobsReadOnly = true
 			// Capture through ONE real pipe, not the Go buffer: bash's
 			// $(...) is a fork whose stdout is a single fd, so `2>&1`

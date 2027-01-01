@@ -780,6 +780,11 @@ type Runner struct {
 	// still reports "not a child of this shell" for wait $!.
 	inheritedBang *bgProc
 
+	// inheritedJobs is a snapshot for `jobs` in a command substitution.
+	// Keeping it out of bgProcs prevents wait from reaping a parent's
+	// child or clearing an entry in the parent's backing array.
+	inheritedJobs []*bgProc
+
 	// jobsReadOnly is set for command substitutions that may display the
 	// parent's job table via `jobs` but may not manipulate those jobs with
 	// `fg` or `bg`.

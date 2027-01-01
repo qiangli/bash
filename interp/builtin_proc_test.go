@@ -463,6 +463,35 @@ func TestDollarBangReturnsRealPid(t *testing.T) {
 		qt.Commentf("kill -0 should report alive; out=%q", out))
 }
 
+func TestCommandSubstitutionWaitOwnership(t *testing.T) {
+	if _, err := exec.LookPath("sleep"); err != nil {
+		t.Skip("no sleep on PATH:", err)
+	}
+	out, err := runScript(t, `sleep 0.2 & p=$!
+x=$(wait "$p" 2>/dev/null)
+echo "sub=$?"
+wait "$p"
+echo "parent=$?"`)
+	qt.Assert(t, qt.IsNil(err), qt.Commentf("out: %q", out))
+	qt.Assert(t, qt.Equals(out, "sub=127\nparent=0\n"))
+}
+
+func TestCommandSubstitutionJobVisibility(t *testing.T) {
+	out, err := runScript(t, `/bin/sh -c 'exit 6' & p=$!
+x=$(jobs -p %1
+    /bin/sh -c 'exit 7' & q=$!
+    wait "$q"
+    echo "local=$?"
+    jobs -p %1)
+wait "$p"
+echo "parent=$?"
+[ "$x" = "$p
+local=7
+$p" ] && echo visible`)
+	qt.Assert(t, qt.IsNil(err), qt.Commentf("out: %q", out))
+	qt.Assert(t, qt.Equals(out, "parent=6\nvisible\n"))
+}
+
 func TestWaitPidConsumesReapedStatus(t *testing.T) {
 	if _, err := exec.LookPath("sleep"); err != nil {
 		t.Skip("no sleep on PATH:", err)

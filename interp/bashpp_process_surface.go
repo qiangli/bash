@@ -270,7 +270,7 @@ func (r *Runner) bashPPStartSubshell(ctx context.Context, argv []string) *bashPP
 	// environment must be the snapshot a `&` job takes, not the live overlay
 	// a `$(...)` capture shares.
 	r2 := r.subshell(true)
-	r2.bgProcs = r.bgProcs
+	r2.inheritedJobs = r.visibleJobs()
 	r2.jobsReadOnly = true
 	r2.stdout = &bashPPProcessWriter{w: pw}
 	if !r.functraceEnabled() {
