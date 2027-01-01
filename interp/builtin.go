@@ -1871,7 +1871,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 				continue
 			}
 			if strings.HasPrefix(target, "g") {
-				bg := r.resolveVisibleJobArg(target)
+				bg := r.resolveSignalJobArg(target)
 				if bg == nil {
 					exit.code = 1
 					r.errf(r.bashErrPrefix(pos)+"kill: (%s) - No such process\n", target)
@@ -6077,6 +6077,28 @@ func (r *Runner) visibleJobs() []*bgProc {
 	return slices.Concat(r.inheritedJobs, jobs)
 }
 
+func (r *Runner) inheritSubstitutionJobs(parent *Runner) {
+	r.inheritedJobs = parent.visibleJobs()
+	r.jobsReadOnly = true
+	// Process substitutions all use g0. Preserve the first match in
+	// creation order, preferring the nearest shell with a local handle.
+	r.inheritedProcSubst = parent.inheritedProcSubst
+	for _, bg := range parent.bgProcs {
+		if bg.jobID == 0 && bg.coprocPid == 0 {
+			r.inheritedProcSubst = bg
+			break
+		}
+	}
+}
+
+func (r *Runner) resolveSignalJobArg(arg string) *bgProc {
+	bg := r.resolveVisibleJobArg(arg)
+	if bg == nil && arg == "g0" {
+		return r.inheritedProcSubst
+	}
+	return bg
+}
+
 // Signal and disown can name visible jobs without making them waitable.
 // Preserve direct lookup of non-job processes (e.g. a coprocess PID).
 func (r *Runner) resolveVisibleJobArg(arg string) *bgProc {
@@ -6396,7 +6418,7 @@ func asyncJobInheritedIgnore(bg *bgProc, sig killSig, target int) bool {
 // the job table anything, which is why this must sit on the sending side.
 func (r *Runner) recordJobSignal(bg *bgProc, sig killSig) {
 	// Only the owner maintains the job's stop/continue bookkeeping.
-	if slices.Contains(r.inheritedJobs, bg) {
+	if bg == r.inheritedProcSubst || slices.Contains(r.inheritedJobs, bg) {
 		return
 	}
 	switch {

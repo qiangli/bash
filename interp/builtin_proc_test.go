@@ -528,6 +528,24 @@ echo "parent=$?"`)
 	}
 }
 
+func TestCommandSubstitutionSignalProcessSubstitution(t *testing.T) {
+	out, err := runScript(t, `exec 5< <(sleep 0.4); p=$!
+x=$(kill "$p"; echo "kill=$?")
+echo "$x"
+exec 6< <(sleep 0.4); p=$!
+x=$(kill -0 "$p"; echo "alive=$?"
+    y=$(kill -0 "$p"; echo "nested=$?")
+    echo "$y"
+    jobs -p
+    wait "$p" 2>/dev/null; echo "wait=$?")
+echo "$x"
+kill "$p"; echo "direct=$?"
+wait`)
+	if err != nil || out != "kill=0\nalive=0\nnested=0\nwait=127\ndirect=0\n" {
+		t.Fatalf("process substitution signal lookup: output %q, error %v", out, err)
+	}
+}
+
 func TestCommandSubstitutionDisownInheritedJob(t *testing.T) {
 	for _, spec := range []string{"%1", "-h %1", "-a", "", "%+", "$p"} {
 		t.Run("disown "+spec, func(t *testing.T) {

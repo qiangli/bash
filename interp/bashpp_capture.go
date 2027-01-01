@@ -148,8 +148,7 @@ func (r *Runner) bashPPCaptureExec(ctx context.Context, name string, argv []stri
 	var outBuf, errBuf bytes.Buffer
 	r2 := r.subshell(false)
 	defer r2.closeDirFile()
-	r2.inheritedJobs = r.visibleJobs()
-	r2.jobsReadOnly = true
+	r2.inheritSubstitutionJobs(r)
 	r2.stdout = &outBuf
 	if childStderr != nil {
 		r2.stderr = childStderr

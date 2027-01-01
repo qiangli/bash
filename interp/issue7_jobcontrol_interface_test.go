@@ -145,3 +145,25 @@ func TestFgIssue7ParserAndCompletedStatus(t *testing.T) {
 		}
 	})
 }
+
+func TestCommandSubstitutionSignalHandlePrecedence(t *testing.T) {
+	first, second, local := &bgProc{}, &bgProc{}, &bgProc{}
+	parent := &Runner{bgProcs: []*bgProc{{coprocPid: 42}, first, second}}
+	child := &Runner{}
+	child.inheritSubstitutionJobs(parent)
+	if child.resolveSignalJobArg("g0") != first {
+		t.Fatal("expected first inherited process substitution")
+	}
+	if child.resolveVisibleJobArg("g0") != nil || child.resolveJobArg("g0") != nil || len(child.visibleJobs()) != 0 {
+		t.Fatal("inherited process substitution leaked into job or wait lookup")
+	}
+	child.bgProcs = []*bgProc{local}
+	if child.resolveSignalJobArg("g0") != local {
+		t.Fatal("local process substitution must take precedence")
+	}
+	nested := &Runner{}
+	nested.inheritSubstitutionJobs(child)
+	if nested.resolveSignalJobArg("g0") != local {
+		t.Fatal("nested substitution must use the nearest handle")
+	}
+}

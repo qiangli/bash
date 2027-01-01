@@ -785,6 +785,10 @@ type Runner struct {
 	// child or clearing an entry in the parent's backing array.
 	inheritedJobs []*bgProc
 
+	// inheritedProcSubst is the signal-only g0 handle from the nearest
+	// enclosing command substitution. It is neither a job nor waitable.
+	inheritedProcSubst *bgProc
+
 	// jobsReadOnly is set for command substitutions that may display the
 	// parent's job table via `jobs` but may not manipulate those jobs with
 	// `fg` or `bg`.
