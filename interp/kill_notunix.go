@@ -21,6 +21,8 @@ type killSig struct {
 	Signal os.Signal
 }
 
+const kernelSignalDispositions = false
+
 func sigIsZero(s killSig) bool { return s.Num == 0 }
 func sigNum(s killSig) int     { return s.Num }
 

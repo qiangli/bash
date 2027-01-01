@@ -19,6 +19,8 @@ import (
 
 type killSig = syscall.Signal
 
+const kernelSignalDispositions = true
+
 func sigIsZero(s killSig) bool { return s == 0 }
 func sigNum(s killSig) int     { return int(s) }
 

@@ -1859,10 +1859,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 					r.killSyntheticBg(bg, sig)
 					continue
 				}
-				if asyncJobInheritedIgnore(bg, sig) {
-					// The exec'd child of an async list would hold the
-					// inherited SIG_IGN in a fork-based shell; the kernel
-					// would discard this delivery. Successful no-op.
+				if asyncJobInheritedIgnore(bg, sig, rp) {
 					continue
 				}
 				if err := sendSignal(rp, sig); err != nil {
@@ -1891,10 +1888,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 					r.killSyntheticBg(bg, sig)
 					continue
 				}
-				if asyncJobInheritedIgnore(bg, sig) {
-					// The exec'd child of an async list would hold the
-					// inherited SIG_IGN in a fork-based shell; the kernel
-					// would discard this delivery. Successful no-op.
+				if asyncJobInheritedIgnore(bg, sig, rp) {
 					continue
 				}
 				if err := sendSignal(rp, sig); err != nil {
@@ -2056,10 +2050,7 @@ func (r *Runner) builtin(ctx context.Context, pos syntax.Pos, name string, args 
 					r.killSyntheticBg(bg, sig)
 					continue
 				}
-				if asyncJobInheritedIgnore(bg, sig) {
-					// The exec'd child of an async list would hold the
-					// inherited SIG_IGN in a fork-based shell; the kernel
-					// would discard this delivery. Successful no-op.
+				if asyncJobInheritedIgnore(bg, sig, rp) {
 					continue
 				}
 				if err := sendSignal(rp, sig); err != nil {
@@ -6347,17 +6338,15 @@ func (r *Runner) removeJob(target *bgProc) {
 	}
 }
 
-// asyncJobInheritedIgnore reports whether sig would have been inherited as
-// SIG_IGN by the processes of bg's asynchronous list — POSIX 2.11's implicit
-// SIGINT/SIGQUIT ignore when job control is off. A fork-based shell sets
-// SIG_IGN in the child before exec, so the kernel discards a later kill of
-// those signals; the pure-Go runner cannot pre-set a child's disposition for
-// every delivery path, so its own kill builtin must treat the delivery as a
-// successful no-op instead. A trap inside the async list that replaces or
-// resets the disposition clears asyncDefaultIgnored (see setTrapCallback /
-// removeTrapCallback), restoring raw delivery.
-func asyncJobInheritedIgnore(bg *bgProc, sig killSig) bool {
+// asyncJobInheritedIgnore emulates the async INT/QUIT default for synthetic
+// jobs, carrier stand-ins and platforms without kernel signal dispositions.
+// For an external Unix child startExecCmd already arranged SIG_IGN. A
+// program can replace it after exec, so let the kernel decide on delivery.
+func asyncJobInheritedIgnore(bg *bgProc, sig killSig, target int) bool {
 	if bg == nil || bg.jobControl {
+		return false
+	}
+	if kernelSignalDispositions && target > 0 && (bg.carrier == nil || target != bg.carrier.Pid()) {
 		return false
 	}
 	name, ok := signalName(sig)
@@ -6407,7 +6396,7 @@ func (r *Runner) killSyntheticBg(bg *bgProc, sig killSig) {
 	if bg == nil || sigIsZero(sig) {
 		return
 	}
-	if asyncJobInheritedIgnore(bg, sig) {
+	if asyncJobInheritedIgnore(bg, sig, 0) {
 		return
 	}
 	if signalStopsJob(sig) || signalContinuesJob(sig) {

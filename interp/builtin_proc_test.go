@@ -76,6 +76,31 @@ echo "rc=$?"`)
 	qt.Assert(t, qt.Equals(out, "survived\nrc=0\n"))
 }
 
+func TestAsyncKillReachesInstalledHandler(t *testing.T) {
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Skip("no perl on PATH:", err)
+	}
+	for _, sig := range []string{"INT", "QUIT"} {
+		t.Run(sig, func(t *testing.T) {
+			ready, err := syntax.Quote(filepath.Join(t.TempDir(), "ready"), syntax.LangBash)
+			qt.Assert(t, qt.IsNil(err))
+			// Publish readiness only after replacing the inherited SIG_IGN.
+			// A lost signal must produce a distinct, bounded failure.
+			out, err := runScript(t, fmt.Sprintf(`set +m
+ready=%s
+perl -e '$SIG{%s}=sub {exit 7}; open(my $fh, ">", $ARGV[0]) or die; close $fh; sleep 2; exit 9' "$ready" &
+p=$!
+while [ ! -f "$ready" ] && kill -0 "$p" 2>/dev/null; do sleep 0.01; done
+kill -s %s "$p"
+echo "kill=$?"
+wait "$p"
+echo "wait=$?"`, ready, sig, sig))
+			qt.Assert(t, qt.IsNil(err), qt.Commentf("out: %q", out))
+			qt.Assert(t, qt.Equals(out, "kill=0\nwait=7\n"))
+		})
+	}
+}
+
 func TestKillSendsRealSignal(t *testing.T) {
 	sleepBin, err := exec.LookPath("sleep")
 	if err != nil {
